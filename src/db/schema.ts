@@ -14,7 +14,9 @@ export const users = pgTable('users', {
   email: text('email').notNull(),
   name: text('name').default('').notNull(),
   phone: text('phone').default('').notNull(),
+  whatsapp: text('whatsapp').default('').notNull(),
   address: text('address').default('').notNull(),
+  area: text('area').default('').notNull(),
   pincode: text('pincode').default('').notNull(),
   landmark: text('landmark').default('').notNull(),
   role: text('role').default('customer').notNull(),
@@ -84,13 +86,18 @@ export const orders = pgTable('orders', {
   fulfilment: text('fulfilment').default('delivery').notNull(), // 'delivery' | 'pickup'
   customerName: text('customer_name').notNull(),
   customerPhone: text('customer_phone').notNull(),
+  customerWhatsapp: text('customer_whatsapp').default('').notNull(),
   customerEmail: text('customer_email').default('').notNull(),
   address: text('address').default('').notNull(),
+  area: text('area').default('').notNull(),
   pincode: text('pincode').default('').notNull(),
   landmark: text('landmark').default('').notNull(),
+  latitude: doublePrecision('latitude'),
+  longitude: doublePrecision('longitude'),
   instructions: text('instructions').default('').notNull(),
   distanceKm: doublePrecision('distance_km'),
   deliveryDate: text('delivery_date').notNull(),
+  expectedEta: text('expected_eta').default('').notNull(),
   paymentMethod: text('payment_method').default('online').notNull(), // 'online' | 'cod' | 'upi'
   paymentStatus: text('payment_status').default('pending').notNull(), // 'pending' | 'paid' | 'failed' | 'cod_due' | 'upi_pending'
   status: text('status').default('placed').notNull(), // 'placed' | 'confirmed' | 'processing' | 'quality_check' | 'ready' | 'out_for_delivery' | 'delivered' | 'cancelled' | 'rejected' | 'delivery_failed'

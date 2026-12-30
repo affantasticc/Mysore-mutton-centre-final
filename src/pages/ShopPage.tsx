@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { MessageCircle, Phone, Search, X } from 'lucide-react';
+import { buildWaMeUrl } from '../lib/shop-data.ts';
 import type { ShopPayload } from '../types/shop.ts';
 import { ProductCard } from '../components/ProductCard.tsx';
 
@@ -54,21 +55,32 @@ export function ShopPage({
   }, [shop.products, activeCategory, onlyOffers, inStockOnly, query, sortBy]);
 
   const title = onlyOffers
-    ? 'Current Offers'
+    ? "Today's Offers"
     : activeCategory
       ? activeCategory.name
       : 'All Fresh Cuts';
+
+  const showFishBanner = !categorySlug && !onlyOffers && !query.trim();
+  const fishWaUrl = buildWaMeUrl(
+    shop.settings.whatsapp,
+    'Namaskara, please share today’s fresh fish availability and rates.',
+  );
 
   return (
     <div className="mx-auto max-w-[1180px] px-4 py-10 sm:px-6">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-mmc-line pb-5">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-mmc-red">
-            Mysore Mutton Center
+            Mysore Mutton Center · FSSAI {shop.settings.fssai || '21226199000799'}
           </p>
           <h1 className="mt-1 text-3xl font-bold text-mmc-deep">{title}</h1>
           {activeCategory && (
             <p className="mt-1 text-sm text-mmc-mute">{activeCategory.description}</p>
+          )}
+          {onlyOffers && (
+            <p className="mt-1 text-sm text-mmc-mute">
+              Use coupon <strong>MMC50</strong> for ₹50 off orders above ₹1,000.
+            </p>
           )}
         </div>
         <p className="text-sm text-mmc-mute tabular-nums">
@@ -104,6 +116,17 @@ export function ShopPage({
               {cat.name}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => onNavigate('/offers')}
+            className={`rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors cursor-pointer ${
+              onlyOffers
+                ? 'border-mmc-red bg-mmc-red text-white'
+                : 'border-mmc-line bg-white text-mmc-ink hover:border-mmc-red'
+            }`}
+          >
+            Offers
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -153,13 +176,44 @@ export function ShopPage({
         </div>
       </div>
 
+      {showFishBanner && (
+        <div className="mt-6 flex flex-col gap-3 rounded-xl border border-mmc-green/30 bg-[#eef7f1] p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-base font-bold text-[#14582f]">
+              Fresh fish is also available daily
+            </h2>
+            <p className="text-sm text-[#2c5e3f]">
+              Call or WhatsApp us for today&apos;s catch and prices.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <a
+              href={`tel:+91${shop.settings.phone}`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-mmc-green/40 bg-white px-3 py-2 text-xs font-semibold text-[#14582f] hover:bg-mmc-green hover:text-white transition-colors"
+            >
+              <Phone className="h-3.5 w-3.5" /> Call {shop.settings.phone}
+            </a>
+            <a
+              href={fishWaUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-mmc-green px-3 py-2 text-xs font-semibold text-white hover:opacity-90"
+            >
+              <MessageCircle className="h-3.5 w-3.5" /> WhatsApp Rates
+            </a>
+          </div>
+        </div>
+      )}
+
       {filtered.length === 0 ? (
         <div className="mt-12 rounded-2xl border border-mmc-line bg-mmc-cream/50 px-6 py-12 text-center">
           <p className="text-lg font-semibold text-mmc-deep">
-            No matching cuts found.
+            {onlyOffers ? 'No discounted cuts right now.' : 'No matching cuts found.'}
           </p>
           <p className="mt-1 text-sm text-mmc-mute">
-            Try clearing your search or viewing all fresh mutton cuts.
+            {onlyOffers
+              ? 'Check back soon for seasonal offers, or apply coupon MMC50 at checkout.'
+              : 'Try clearing your search or viewing all fresh mutton cuts.'}
           </p>
           <button
             type="button"

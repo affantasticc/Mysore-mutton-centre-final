@@ -131,13 +131,18 @@ export interface OrderRecord {
   fulfilment: 'delivery' | 'pickup';
   customerName: string;
   customerPhone: string;
+  customerWhatsapp: string;
   customerEmail: string;
   address: string;
+  area: string;
   pincode: string;
   landmark: string;
+  latitude: number | null;
+  longitude: number | null;
   instructions: string;
   distanceKm: number | null;
   deliveryDate: string;
+  expectedEta: string;
   paymentMethod: 'online' | 'cod' | 'upi';
   paymentStatus: string;
   status: string;
@@ -149,6 +154,8 @@ export interface OrderRecord {
   razorpayOrderId: string;
   razorpayPaymentId: string;
   upiReference: string;
+  upiLink: string;
+  hasReview: boolean;
   whatsappCustomerStatus: string;
   whatsappCustomerDetail: string;
   whatsappShopStatus: string;
@@ -166,8 +173,36 @@ export interface UserProfile {
   email: string;
   name: string;
   phone: string;
+  whatsapp: string;
   address: string;
+  area: string;
   pincode: string;
   landmark: string;
   isAdmin: boolean;
+}
+
+export interface AccountOrderSummary {
+  id: number;
+  code: string;
+  orderToken?: string;
+  fulfilment: 'delivery' | 'pickup';
+  deliveryDate: string;
+  expectedEta?: string;
+  paymentMethod: string;
+  paymentStatus: string;
+  status: string;
+  totalPaise: number;
+  whatsappCustomerStatus: string;
+  createdAt: string;
+  items: OrderItem[];
+}
+
+export interface AdminCoupon {
+  id: number;
+  code: string;
+  percentOff: number;
+  flatPaise: number;
+  minOrderPaise: number;
+  active: boolean;
+  createdAt: string;
 }

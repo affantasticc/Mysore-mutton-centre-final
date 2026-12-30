@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { Loader2 } from 'lucide-react';
+import { CartDrawer } from './components/CartDrawer.tsx';
 import { Layout } from './components/Layout.tsx';
 import { auth, authFetch } from './lib/firebase.ts';
 import { DEFAULT_SHOP_SETTINGS } from './lib/shop-data.ts';
@@ -16,7 +17,9 @@ import {
   TrackPage,
 } from './pages/TrackAndAccountPages.tsx';
 import type {
+  AccountOrderSummary,
   CartItem,
+  OrderItem,
   OrderRecord,
   ShopPayload,
   UserProfile,
@@ -65,23 +68,10 @@ export default function App() {
   const [cart, setCart] = useState<CartItem[]>(readStoredCart);
   const [couponCode, setCouponCode] = useState('');
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [userOrders, setUserOrders] = useState<
-    Array<{
-      id: number;
-      code: string;
-      orderToken: string;
-      fulfilment: string;
-      deliveryDate: string;
-      paymentMethod: string;
-      paymentStatus: string;
-      status: string;
-      totalPaise: number;
-      whatsappCustomerStatus: string;
-      createdAt: string;
-    }>
-  >([]);
+  const [userOrders, setUserOrders] = useState<AccountOrderSummary[]>([]);
   const [authLoading, setAuthLoading] = useState(true);
   const [autoPayOrderCode, setAutoPayOrderCode] = useState<string | null>(null);
+  const [cartOpen, setCartOpen] = useState(false);
   const [toast, setToast] = useState('');
 
   const navigate = useCallback((to: string) => {
@@ -170,11 +160,22 @@ export default function App() {
       }
       return [...prev, incoming];
     });
+    setCartOpen(true);
     showToast('Added to bag');
   };
 
   const buyNow = (incoming: CartItem) => {
-    addToCart(incoming);
+    setCart((prev) => {
+      const idx = prev.findIndex(
+        (i) => i.productId === incoming.productId && (i.grams ?? null) === (incoming.grams ?? null),
+      );
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], qty: Math.min(50, next[idx].qty + incoming.qty) };
+        return next;
+      }
+      return [...prev, incoming];
+    });
     navigate('/checkout');
   };
 
@@ -182,8 +183,44 @@ export default function App() {
     setCart((prev) => prev.map((item, i) => (i === idx ? { ...item, qty } : item)));
   };
 
+  const updateCartQtyDelta = (idx: number, delta: number) => {
+    setCart((prev) => {
+      const item = prev[idx];
+      if (!item) return prev;
+      const nextQty = item.qty + delta;
+      if (nextQty <= 0) return prev.filter((_, i) => i !== idx);
+      return prev.map((it, i) => (i === idx ? { ...it, qty: Math.min(50, nextQty) } : it));
+    });
+  };
+
+  const updateCartGrams = (idx: number, grams: number) => {
+    setCart((prev) => prev.map((item, i) => (i === idx ? { ...item, grams } : item)));
+  };
+
   const removeCartItem = (idx: number) => {
     setCart((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleReorder = (items: OrderItem[]) => {
+    if (!shop) return;
+    const validIds = new Set(shop.products.filter((p) => p.inStock && p.available).map((p) => p.id));
+    const reAdded: CartItem[] = [];
+    for (const item of items) {
+      if (item.productId && validIds.has(item.productId)) {
+        reAdded.push({
+          productId: item.productId,
+          grams: item.grams ?? null,
+          qty: item.qty,
+        });
+      }
+    }
+    if (reAdded.length === 0) {
+      showToast('Those cuts are currently out of stock');
+      return;
+    }
+    setCart(reAdded);
+    setCartOpen(true);
+    showToast(`Added ${reAdded.length} ${reAdded.length === 1 ? 'cut' : 'cuts'} to your bag`);
   };
 
   const handleOrderCreated = (order: OrderRecord, autoPayOnline: boolean) => {
@@ -258,6 +295,7 @@ export default function App() {
           autoPay={autoPayOrderCode === code}
           shop={shop}
           onNavigate={navigate}
+          onReorder={handleReorder}
         />
       );
     } else if (path === '/shop') {
@@ -298,6 +336,7 @@ export default function App() {
           couponCode={couponCode}
           onSetCoupon={setCouponCode}
           onUpdateQty={updateCartQty}
+          onUpdateGrams={updateCartGrams}
           onRemoveItem={removeCartItem}
           onNavigate={navigate}
         />
@@ -326,6 +365,7 @@ export default function App() {
             saveOrderToken(code, token);
             navigate(`/order/${code}`);
           }}
+          onReorder={handleReorder}
           onNavigate={navigate}
         />
       );
@@ -363,13 +403,27 @@ export default function App() {
       currentPath={path}
       user={user}
       onNavigate={navigate}
+      onOpenCart={() => setCartOpen(true)}
     >
       {content}
+      {shop && (
+        <CartDrawer
+          open={cartOpen}
+          onClose={() => setCartOpen(false)}
+          cart={cart}
+          products={shop.products}
+          settings={shop.settings}
+          onUpdateQty={updateCartQtyDelta}
+          onUpdateGrams={updateCartGrams}
+          onRemove={removeCartItem}
+          onNavigate={navigate}
+        />
+      )}
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-mmc-deep px-4 py-2.5 text-sm font-medium text-white shadow-lg"
+          className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-mmc-deep px-4 py-2.5 text-sm font-medium text-white shadow-lg print:hidden"
         >
           {toast}
         </div>

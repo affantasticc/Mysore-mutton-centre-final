@@ -1,15 +1,15 @@
 import { useState, type ReactNode } from 'react';
 import {
-  MapPin,
   Menu,
   MessageCircle,
-  Phone,
+  ShieldCheck,
   ShoppingBag,
   User,
   X,
 } from 'lucide-react';
-import { buildWaMeUrl } from '../lib/shop-data.ts';
+import { buildWaMeUrl, formatPhoneDisplay, getShopOpenStatus } from '../lib/shop-data.ts';
 import type { ShopSettings, UserProfile } from '../types/shop.ts';
+import { ContactDetails } from './ContactDetails.tsx';
 
 interface LayoutProps {
   children: ReactNode;
@@ -18,13 +18,15 @@ interface LayoutProps {
   currentPath: string;
   user: UserProfile | null;
   onNavigate: (path: string) => void;
+  onOpenCart: () => void;
 }
 
 const NAV_LINKS = [
-  { label: 'Shop All', path: '/shop' },
-  { label: 'Fresh Mutton', path: '/fresh-mutton' },
-  { label: 'Special Cuts', path: '/special-cuts' },
+  { label: 'Shop', path: '/shop' },
+  { label: 'Offers', path: '/offers' },
   { label: 'Track Order', path: '/track' },
+  { label: 'About', path: '/about' },
+  { label: 'Contact', path: '/contact' },
 ];
 
 export function Layout({
@@ -34,8 +36,10 @@ export function Layout({
   currentPath,
   user,
   onNavigate,
+  onOpenCart,
 }: LayoutProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const openStatus = getShopOpenStatus();
 
   const handleLink = (path: string) => {
     setMobileOpen(false);
@@ -56,17 +60,31 @@ export function Layout({
         Skip to content
       </a>
 
-      <div className="bg-mmc-deep px-4 py-1.5 text-center text-xs text-mmc-cream">
-        <span>Serving Mysore since 2001</span>
-        <span className="mx-2 opacity-60">|</span>
-        <span>Tuesday–Sunday fresh cuts</span>
-        <span className="mx-2 opacity-60">|</span>
-        <a href={`tel:+91${settings.phone}`} className="underline hover:text-white">
-          Call {settings.phone}
-        </a>
+      <div className="bg-mmc-deep px-4 py-1.5 text-center text-xs text-mmc-cream print:hidden">
+        <div className="mx-auto flex max-w-[1180px] flex-wrap items-center justify-center gap-x-3 gap-y-0.5">
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className={`inline-block h-2 w-2 rounded-full ${
+                openStatus.isOpen ? 'bg-emerald-400' : 'bg-[#f4a4a8]'
+              }`}
+            />
+            <strong className="font-semibold text-white">{openStatus.label}</strong>
+          </span>
+          <span className="hidden opacity-50 sm:inline">|</span>
+          <span>Serving Mysore since 2001</span>
+          <span className="hidden opacity-50 md:inline">|</span>
+          <span className="hidden items-center gap-1 md:inline-flex">
+            <ShieldCheck className="h-3.5 w-3.5 text-[#f6d6a8]" />
+            FSSAI Reg. No. {settings.fssai || '21226199000799'}
+          </span>
+          <span className="hidden opacity-50 sm:inline">|</span>
+          <a href={`tel:+91${settings.phone}`} className="underline hover:text-white">
+            {formatPhoneDisplay(settings.phone)}
+          </a>
+        </div>
       </div>
 
-      <header className="sticky top-0 z-40 border-b-4 border-mmc-red bg-mmc-cream/95 backdrop-blur-sm">
+      <header className="sticky top-0 z-40 border-b-4 border-mmc-red bg-mmc-cream/95 backdrop-blur-sm print:hidden">
         <div className="mx-auto flex max-w-[1180px] items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
           <button
             type="button"
@@ -90,7 +108,10 @@ export function Layout({
 
           <nav className="hidden items-center gap-1 md:flex" aria-label="Main navigation">
             {NAV_LINKS.map((link) => {
-              const active = currentPath === link.path;
+              const active =
+                currentPath === link.path ||
+                (link.path === '/shop' &&
+                  (currentPath === '/fresh-mutton' || currentPath === '/special-cuts'));
               return (
                 <button
                   key={link.path}
@@ -136,7 +157,8 @@ export function Layout({
 
             <button
               type="button"
-              onClick={() => handleLink('/cart')}
+              onClick={onOpenCart}
+              aria-label={`Open shopping bag with ${cartCount} items`}
               className="inline-flex items-center gap-1.5 rounded-lg bg-mmc-red px-3.5 py-2 text-sm font-semibold text-white hover:bg-mmc-deep transition-colors cursor-pointer"
             >
               <ShoppingBag className="h-4 w-4" />
@@ -163,7 +185,11 @@ export function Layout({
             aria-label="Mobile navigation"
           >
             <div className="flex flex-col gap-1">
-              {NAV_LINKS.map((link) => (
+              {[
+                { label: 'Fresh Mutton', path: '/fresh-mutton' },
+                { label: 'Special Mutton Cuts', path: '/special-cuts' },
+                ...NAV_LINKS,
+              ].map((link) => (
                 <button
                   key={link.path}
                   type="button"
@@ -177,6 +203,13 @@ export function Layout({
                   {link.label}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => handleLink('/cart')}
+                className="rounded-md px-3 py-2.5 text-left text-sm font-medium text-mmc-ink hover:bg-mmc-cream"
+              >
+                Full Cart ({cartCount})
+              </button>
               <button
                 type="button"
                 onClick={() => handleLink('/account')}
@@ -202,9 +235,9 @@ export function Layout({
         {children}
       </main>
 
-      <footer className="mt-16 border-t-4 border-mmc-red bg-mmc-deep text-mmc-cream">
-        <div className="mx-auto grid max-w-[1180px] gap-8 px-4 py-12 sm:px-6 md:grid-cols-3">
-          <div>
+      <footer className="mt-16 border-t-4 border-mmc-red bg-mmc-deep text-mmc-cream print:hidden">
+        <div className="mx-auto grid max-w-[1180px] gap-10 px-4 py-12 sm:px-6 md:grid-cols-12">
+          <div className="md:col-span-5">
             <div className="flex items-center gap-3">
               <img
                 src="/assets/brand/mmc-logo.jpg"
@@ -215,55 +248,39 @@ export function Layout({
                 <h3 className="font-display text-lg font-bold text-white">
                   {settings.shop_name}
                 </h3>
-                <p className="text-xs text-mmc-cream/80">{settings.tagline}</p>
+                <p className="text-xs text-mmc-cream/80">
+                  {settings.tagline} · Serving People Since 2001.
+                </p>
               </div>
             </div>
-            <p className="mt-4 flex items-start gap-2 text-sm text-mmc-cream/85">
-              <MapPin className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{settings.address}</span>
-            </p>
-            <p className="mt-2 text-xs text-mmc-cream/75 tabular-nums">
-              FSSAI License: {settings.fssai}
-            </p>
-          </div>
-
-          <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-white">
-              Shop Hours &amp; Contact
-            </h3>
-            <p className="mt-3 whitespace-pre-line text-sm text-mmc-cream/85 leading-relaxed">
-              {settings.hours}
-            </p>
-            <div className="mt-4 space-y-1.5 text-sm">
-              <a
-                href={`tel:+91${settings.phone}`}
-                className="flex items-center gap-2 text-white hover:underline"
-              >
-                <Phone className="h-4 w-4" /> +91 {settings.phone}
-              </a>
-              <a
-                href={whatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-2 text-white hover:underline"
-              >
-                <MessageCircle className="h-4 w-4" /> WhatsApp: +91 {settings.whatsapp}
-              </a>
-              <a
-                href={`mailto:${settings.email}`}
-                className="block text-mmc-cream/85 hover:text-white hover:underline"
-              >
-                {settings.email}
-              </a>
+            <div className="mt-5">
+              <ContactDetails settings={settings} compact tone="dark" />
             </div>
           </div>
 
-          <div>
+          <div className="md:col-span-3">
+            <h3 className="text-sm font-semibold uppercase tracking-wider text-white">
+              Shop Hours
+            </h3>
+            <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-mmc-cream/85">
+              {settings.hours}
+            </p>
+            <p className="mt-3 text-xs text-mmc-cream/70">
+              Minimum {(settings.min_weight_grams / 1000).toFixed(0)} kg for home delivery within{' '}
+              {settings.delivery_radius_km} km. Store pickup has no minimum.
+            </p>
+          </div>
+
+          <div className="md:col-span-4">
             <h3 className="text-sm font-semibold uppercase tracking-wider text-white">
               Quick Links &amp; Policies
             </h3>
             <ul className="mt-3 grid grid-cols-2 gap-y-2 text-sm text-mmc-cream/85">
               {[
+                ['Shop All', '/shop'],
+                ['Fresh Mutton', '/fresh-mutton'],
+                ['Special Cuts', '/special-cuts'],
+                ['Today’s Offers', '/offers'],
                 ['About Us', '/about'],
                 ['Contact', '/contact'],
                 ['Track Order', '/track'],
@@ -286,7 +303,8 @@ export function Layout({
           </div>
         </div>
         <div className="border-t border-white/10 px-4 py-4 text-center text-xs text-mmc-cream/70">
-          © {new Date().getFullYear()} {settings.shop_name}. Serving Mysore with fresh quality meat since 2001.
+          © {new Date().getFullYear()} {settings.shop_name}. Serving Mysore since 2001. · FSSAI Reg. No.{' '}
+          {settings.fssai || '21226199000799'}
         </div>
       </footer>
 
@@ -295,7 +313,7 @@ export function Layout({
         target="_blank"
         rel="noopener noreferrer"
         aria-label="Chat on WhatsApp"
-        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-mmc-green px-4 py-3 text-sm font-semibold text-white shadow-lg transition-transform hover:scale-105"
+        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-mmc-green px-4 py-3 text-sm font-semibold text-white shadow-lg transition-transform hover:scale-105 print:hidden"
       >
         <MessageCircle className="h-5 w-5" />
         <span className="hidden sm:inline">WhatsApp Us</span>

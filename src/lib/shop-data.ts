@@ -100,6 +100,98 @@ export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: numb
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+export const WEIGHT_OPTIONS = [
+  { grams: 250, label: '250 g' },
+  { grams: 500, label: '500 g' },
+  { grams: 750, label: '750 g' },
+  { grams: 1000, label: '1 kg' },
+  { grams: 1500, label: '1.5 kg' },
+  { grams: 2000, label: '2 kg' },
+  { grams: 3000, label: '3 kg' },
+  { grams: 5000, label: '5 kg' },
+] as const;
+
+export function buildMapsPinUrl(lat: number, lng: number): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${lat},${lng}`)}`;
+}
+
+export function buildShopMapsUrl(address: string): string {
+  const query = address || 'No. 2599, 3rd Main Road, Valmiki Road, Vontikoppal, Mysore 570002';
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
+
+export function buildUpiDeepLink(
+  upiId: string,
+  amountPaise: number,
+  orderCode: string,
+  payeeName = 'Mysore Mutton Center',
+): string {
+  if (!upiId) return '';
+  const am = (amountPaise / 100).toFixed(2);
+  return `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(payeeName)}&am=${encodeURIComponent(am)}&cu=INR&tn=${encodeURIComponent(`Order ${orderCode}`)}`;
+}
+
+export interface ShopOpenStatus {
+  isOpen: boolean;
+  label: string;
+  detail: string;
+}
+
+export function getShopOpenStatus(nowDate: Date = new Date()): ShopOpenStatus {
+  // Convert current UTC time to IST (+05:30)
+  const ist = new Date(nowDate.getTime() + 5.5 * 60 * 60 * 1000);
+  const day = ist.getUTCDay(); // 0 = Sun, 1 = Mon, ... 6 = Sat
+  const minutes = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+
+  if (day === 1) {
+    return {
+      isOpen: false,
+      label: 'Closed today (Monday holiday)',
+      detail: 'Opens Tuesday at 7:30 AM',
+    };
+  }
+
+  if (day === 0) {
+    const open = 6 * 60 + 30;
+    const close = 20 * 60 + 30;
+    if (minutes >= open && minutes < close) {
+      return {
+        isOpen: true,
+        label: 'Open now',
+        detail: 'Sunday hours: until 8:30 PM',
+      };
+    }
+    return {
+      isOpen: false,
+      label: minutes < open ? 'Opens today at 6:30 AM' : 'Closed for today',
+      detail: minutes < open ? 'Sunday hours: 6:30 AM – 8:30 PM' : 'Closed Monday · Opens Tuesday 7:30 AM',
+    };
+  }
+
+  // Tuesday–Saturday: 7:30 AM – 9:00 PM
+  const open = 7 * 60 + 30;
+  const close = 21 * 60;
+  if (minutes >= open && minutes < close) {
+    return {
+      isOpen: true,
+      label: 'Open now',
+      detail: 'Until 9:00 PM today',
+    };
+  }
+  return {
+    isOpen: false,
+    label: minutes < open ? 'Opens today at 7:30 AM' : 'Closed for today',
+    detail: day === 6 && minutes >= close ? 'Opens Sunday at 6:30 AM' : 'Opens 7:30 AM',
+  };
+}
+
+export function formatPhoneDisplay(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length === 10) return `+91 ${digits}`;
+  if (digits.length === 12 && digits.startsWith('91')) return `+${digits.slice(0, 2)} ${digits.slice(2)}`;
+  return phone;
+}
+
 export function getAvailableDates(count = 6): string[] {
   const out: string[] = [];
   const now = new Date();

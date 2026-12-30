@@ -1,14 +1,21 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   CheckCircle2,
+  ExternalLink,
   Loader2,
   MapPin,
   ShieldCheck,
   Store,
   Truck,
+  X,
 } from 'lucide-react';
 import { auth } from '../lib/firebase.ts';
-import { formatDeliveryDate, formatItemQty, formatPaise } from '../lib/shop-data.ts';
+import {
+  buildMapsPinUrl,
+  formatDeliveryDate,
+  formatItemQty,
+  formatPaise,
+} from '../lib/shop-data.ts';
 import type {
   CartItem,
   OrderRecord,
@@ -37,8 +44,10 @@ export function CheckoutPage({
   const [fulfilment, setFulfilment] = useState<'delivery' | 'pickup'>('delivery');
   const [customerName, setCustomerName] = useState(user?.name || '');
   const [customerPhone, setCustomerPhone] = useState(user?.phone || '');
+  const [customerWhatsapp, setCustomerWhatsapp] = useState(user?.whatsapp || '');
   const [customerEmail, setCustomerEmail] = useState(user?.email || '');
   const [address, setAddress] = useState(user?.address || '');
+  const [area, setArea] = useState(user?.area || '');
   const [pincode, setPincode] = useState(user?.pincode || '');
   const [landmark, setLandmark] = useState(user?.landmark || '');
   const [instructions, setInstructions] = useState('');
@@ -59,8 +68,10 @@ export function CheckoutPage({
     if (user) {
       setCustomerName((prev) => prev || user.name);
       setCustomerPhone((prev) => prev || user.phone);
+      setCustomerWhatsapp((prev) => prev || user.whatsapp || '');
       setCustomerEmail((prev) => prev || user.email);
       setAddress((prev) => prev || user.address);
+      setArea((prev) => prev || user.area || '');
       setPincode((prev) => prev || user.pincode);
       setLandmark((prev) => prev || user.landmark);
     }
@@ -146,8 +157,10 @@ export function CheckoutPage({
           fulfilment,
           customerName,
           customerPhone,
+          customerWhatsapp: customerWhatsapp.trim() || customerPhone,
           customerEmail,
           address: fulfilment === 'delivery' ? address : '',
+          area: fulfilment === 'delivery' ? (area || quote?.areaName || '') : '',
           pincode: fulfilment === 'delivery' ? pincode : '',
           landmark,
           instructions,
@@ -245,7 +258,7 @@ export function CheckoutPage({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-mmc-mute">
-                  WhatsApp Mobile Number *
+                  Mobile Number *
                 </label>
                 <input
                   required
@@ -253,12 +266,25 @@ export function CheckoutPage({
                   inputMode="tel"
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="10-digit mobile for WhatsApp confirmation"
+                  placeholder="10-digit calling number"
                   className="mt-1 w-full rounded-lg border border-mmc-line bg-mmc-paper px-3 py-2.5 text-sm tabular-nums"
                 />
               </div>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-mmc-mute">
+                  WhatsApp Number (if different)
+                </label>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  value={customerWhatsapp}
+                  onChange={(e) => setCustomerWhatsapp(e.target.value)}
+                  placeholder="Leave blank to use mobile number"
+                  className="mt-1 w-full rounded-lg border border-mmc-line bg-mmc-paper px-3 py-2.5 text-sm tabular-nums"
+                />
+              </div>
               <div>
                 <label className="block text-xs font-semibold text-mmc-mute">
                   Email (optional)
@@ -271,23 +297,23 @@ export function CheckoutPage({
                   className="mt-1 w-full rounded-lg border border-mmc-line bg-mmc-paper px-3 py-2.5 text-sm"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-mmc-mute">
-                  Preferred Date *
-                </label>
-                <select
-                  required
-                  value={deliveryDate}
-                  onChange={(e) => setDeliveryDate(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-mmc-line bg-mmc-paper px-3 py-2.5 text-sm"
-                >
-                  {shop.dates.map((d) => (
-                    <option key={d} value={d}>
-                      {formatDeliveryDate(d)}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-mmc-mute">
+                Preferred Date *
+              </label>
+              <select
+                required
+                value={deliveryDate}
+                onChange={(e) => setDeliveryDate(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-mmc-line bg-mmc-paper px-3 py-2.5 text-sm"
+              >
+                {shop.dates.map((d) => (
+                  <option key={d} value={d}>
+                    {formatDeliveryDate(d)}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {fulfilment === 'delivery' && (
@@ -305,17 +331,41 @@ export function CheckoutPage({
                   </button>
                 </div>
                 {pinStatus && (
-                  <p className="text-xs text-mmc-mute">
-                    {pinStatus}
-                    {quote?.distanceKm !== null && quote?.distanceKm !== undefined
-                      ? ` (${quote.distanceKm} km from shop)`
-                      : ''}
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-mmc-paper px-3 py-2 text-xs text-mmc-mute">
+                    <span>
+                      {pinStatus}
+                      {quote?.distanceKm !== null && quote?.distanceKm !== undefined
+                        ? ` (${quote.distanceKm} km from shop)`
+                        : ''}
+                    </span>
+                    {coords && (
+                      <div className="flex items-center gap-3">
+                        <a
+                          href={buildMapsPinUrl(coords.lat, coords.lng)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-semibold text-mmc-red hover:underline"
+                        >
+                          View pin <ExternalLink className="h-3 w-3" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCoords(null);
+                            setPinStatus('');
+                          }}
+                          className="inline-flex items-center gap-0.5 font-medium text-mmc-mute hover:text-mmc-ink cursor-pointer"
+                        >
+                          <X className="h-3 w-3" /> Remove
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 <div>
                   <label className="block text-xs font-semibold text-mmc-mute">
-                    House / Flat No., Street, Area *
+                    House / Flat No., Street *
                   </label>
                   <textarea
                     required
@@ -326,7 +376,19 @@ export function CheckoutPage({
                     className="mt-1 w-full rounded-lg border border-mmc-line bg-mmc-paper px-3 py-2.5 text-sm"
                   />
                 </div>
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-mmc-mute">
+                      Area / Locality
+                    </label>
+                    <input
+                      type="text"
+                      value={area}
+                      onChange={(e) => setArea(e.target.value)}
+                      placeholder={quote?.areaName || 'e.g. Vontikoppal'}
+                      className="mt-1 w-full rounded-lg border border-mmc-line bg-mmc-paper px-3 py-2.5 text-sm"
+                    />
+                  </div>
                   <div>
                     <label className="block text-xs font-semibold text-mmc-mute">
                       Pincode *
@@ -350,7 +412,7 @@ export function CheckoutPage({
                       type="text"
                       value={landmark}
                       onChange={(e) => setLandmark(e.target.value)}
-                      placeholder="Near temple / circle / shop"
+                      placeholder="Near temple / circle"
                       className="mt-1 w-full rounded-lg border border-mmc-line bg-mmc-paper px-3 py-2.5 text-sm"
                     />
                   </div>
@@ -534,7 +596,14 @@ export function CheckoutPage({
               )}
             </button>
             <p className="mt-3 text-center text-xs text-mmc-mute">
-              WhatsApp confirmation is sent to your mobile number upon order confirmation.
+              WhatsApp confirmation is sent upon order confirmation. Need help? Call{' '}
+              <a href={`tel:+91${shop.settings.phone}`} className="font-medium text-mmc-red hover:underline">
+                {shop.settings.phone}
+              </a>
+              .
+            </p>
+            <p className="mt-1 text-center text-[11px] text-mmc-mute">
+              {shop.settings.shop_name} · FSSAI Reg. No. {shop.settings.fssai || '21226199000799'}
             </p>
           </div>
         </aside>

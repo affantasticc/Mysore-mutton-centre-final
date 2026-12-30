@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
-import { formatGrams, formatItemQty, formatPaise } from '../lib/shop-data.ts';
+import { formatGrams, formatItemQty, formatPaise, WEIGHT_OPTIONS } from '../lib/shop-data.ts';
 import type { CartItem, QuoteResponse, ShopPayload } from '../types/shop.ts';
 
 interface CartPageProps {
@@ -9,6 +9,7 @@ interface CartPageProps {
   couponCode: string;
   onSetCoupon: (code: string) => void;
   onUpdateQty: (index: number, qty: number) => void;
+  onUpdateGrams: (index: number, grams: number) => void;
   onRemoveItem: (index: number) => void;
   onNavigate: (path: string) => void;
 }
@@ -19,6 +20,7 @@ export function CartPage({
   couponCode,
   onSetCoupon,
   onUpdateQty,
+  onUpdateGrams,
   onRemoveItem,
   onNavigate,
 }: CartPageProps) {
@@ -93,9 +95,13 @@ export function CartPage({
             const product = productMap.get(item.productId);
             if (!product) return null;
             const quoteItem = quote?.items[idx];
+            const isKg = product.unit === 'kg';
+            const currentGrams = item.grams ?? 500;
+            const hasCustomWeight = isKg && !WEIGHT_OPTIONS.some((o) => o.grams === currentGrams);
+
             return (
               <div
-                key={`${item.productId}-${item.grams ?? 'pc'}`}
+                key={`${item.productId}-${item.grams ?? 'pc'}-${idx}`}
                 className="flex flex-col gap-4 rounded-xl border border-mmc-line bg-white p-4 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div>
@@ -104,11 +110,29 @@ export function CartPage({
                   </h3>
                   <p className="mt-0.5 text-sm text-mmc-mute">
                     {formatItemQty({ ...item, unit: product.unit })} •{' '}
-                    {formatPaise(product.priceNow)} / {product.unit === 'kg' ? 'kg' : 'pc'}
+                    {formatPaise(product.priceNow)} / {isKg ? 'kg' : 'pc'}
                   </p>
                 </div>
 
-                <div className="flex items-center justify-between gap-4 sm:justify-end">
+                <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
+                  {isKg && (
+                    <select
+                      aria-label={`Weight for ${product.name}`}
+                      value={currentGrams}
+                      onChange={(e) => onUpdateGrams(idx, Number(e.target.value))}
+                      className="rounded-md border border-mmc-line bg-mmc-paper px-2.5 py-1.5 text-xs font-medium text-mmc-ink"
+                    >
+                      {hasCustomWeight && (
+                        <option value={currentGrams}>{formatGrams(currentGrams)}</option>
+                      )}
+                      {WEIGHT_OPTIONS.map((opt) => (
+                        <option key={opt.grams} value={opt.grams}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
                   <div className="inline-flex items-center rounded-md border border-mmc-line bg-mmc-paper">
                     <button
                       type="button"
@@ -155,7 +179,13 @@ export function CartPage({
           {belowMinDelivery && (
             <div className="rounded-xl border border-[#e3c796] bg-[#fdf6e7] p-4 text-sm text-[#704a0b]">
               Your cart has <strong>{formatGrams(totalGrams)}</strong> of mutton. Home delivery requires at least{' '}
-              <strong>{formatGrams(minGrams)}</strong> — you can add more cuts or choose <strong>Store Pickup</strong> at checkout.
+              <strong>{formatGrams(minGrams)}</strong> — add <strong>{formatGrams(minGrams - totalGrams)}</strong> more or choose <strong>Store Pickup</strong> at checkout.
+            </div>
+          )}
+
+          {quote && shop.settings.free_above_paise > 0 && quote.subtotalPaise < shop.settings.free_above_paise && (
+            <div className="rounded-xl border border-mmc-line bg-mmc-cream/60 p-3.5 text-sm text-mmc-deep">
+              Add <strong>{formatPaise(shop.settings.free_above_paise - quote.subtotalPaise)}</strong> more to unlock free home delivery within {shop.settings.delivery_radius_km} km.
             </div>
           )}
         </div>

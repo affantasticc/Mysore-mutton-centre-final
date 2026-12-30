@@ -3,13 +3,18 @@ import {
   AlertCircle,
   CheckCircle2,
   CreditCard,
+  ExternalLink,
   Loader2,
+  MapPin,
   MessageCircle,
+  Printer,
   RefreshCw,
+  RotateCcw,
   Star,
 } from 'lucide-react';
 import { auth } from '../lib/firebase.ts';
 import {
+  buildMapsPinUrl,
   formatDateTime,
   formatDeliveryDate,
   formatItemQty,
@@ -19,7 +24,7 @@ import {
   PAYMENT_METHOD_LABELS,
   PAYMENT_STATUS_LABELS,
 } from '../lib/shop-data.ts';
-import type { OrderRecord, ShopPayload } from '../types/shop.ts';
+import type { OrderItem, OrderRecord, ShopPayload } from '../types/shop.ts';
 
 declare global {
   interface Window {
@@ -51,6 +56,7 @@ interface OrderPageProps {
   autoPay?: boolean;
   shop: ShopPayload;
   onNavigate: (path: string) => void;
+  onReorder: (items: OrderItem[]) => void;
 }
 
 export function OrderPage({
@@ -59,6 +65,7 @@ export function OrderPage({
   autoPay = false,
   shop,
   onNavigate,
+  onReorder,
 }: OrderPageProps) {
   const [order, setOrder] = useState<OrderRecord | null>(null);
   const [loading, setLoading] = useState(true);
@@ -268,21 +275,47 @@ export function OrderPage({
 
   return (
     <div className="mx-auto max-w-[920px] px-4 py-10 sm:px-6 space-y-6">
+      {/* Print-only receipt header with full authentic MMC details & FSSAI */}
+      <div className="hidden print:block border-b-2 border-mmc-deep pb-4 mb-4">
+        <div className="flex items-start justify-between">
+          <div>
+            <h1 className="font-display text-2xl font-bold text-mmc-deep">
+              {shop.settings.shop_name}
+            </h1>
+            <p className="text-xs text-stone-600">{shop.settings.tagline} · Serving Since 2001</p>
+            <p className="mt-1 max-w-md text-xs text-stone-700">{shop.settings.address}</p>
+          </div>
+          <div className="text-right text-xs text-stone-700">
+            <p className="font-semibold">FSSAI Reg. No. {shop.settings.fssai || '21226199000799'}</p>
+            <p>Phone: +91 {shop.settings.phone}</p>
+            <p>WhatsApp: +91 {shop.settings.whatsapp}</p>
+            <p>{shop.settings.email}</p>
+          </div>
+        </div>
+      </div>
+
       {/* Header banner */}
-      <div className="rounded-2xl border border-mmc-line bg-mmc-cream p-6">
+      <div className="rounded-2xl border border-mmc-line bg-mmc-cream p-6 print:border-stone-300 print:bg-white">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-mmc-red">
               Order Code: <span className="tabular-nums">{order.code}</span>
             </p>
             <h1 className="mt-1 text-3xl font-bold text-mmc-deep">
-              {ORDER_STATUS_LABELS[order.status] || order.status}
+              {order.fulfilment === 'pickup' && order.status === 'delivered'
+                ? 'Collected'
+                : ORDER_STATUS_LABELS[order.status] || order.status}
             </h1>
             <p className="mt-1 text-sm text-mmc-mute">
               Placed {formatDateTime(order.createdAt)} • For{' '}
               <strong>{formatDeliveryDate(order.deliveryDate)}</strong> (
               {order.fulfilment === 'pickup' ? 'Store Pickup' : 'Home Delivery'})
             </p>
+            {order.expectedEta && (
+              <p className="mt-0.5 text-xs font-medium text-mmc-deep">
+                Expected: {order.expectedEta}
+              </p>
+            )}
           </div>
           <div className="text-right">
             <span className="block text-xs text-mmc-mute">Total Amount</span>
@@ -293,6 +326,23 @@ export function OrderPage({
               {PAYMENT_STATUS_LABELS[order.paymentStatus] || order.paymentStatus}
             </span>
           </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap gap-2 print:hidden">
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-mmc-line bg-white px-3.5 py-2 text-xs font-semibold text-mmc-ink hover:border-mmc-red cursor-pointer"
+          >
+            <Printer className="h-3.5 w-3.5" /> Print Receipt
+          </button>
+          <button
+            type="button"
+            onClick={() => onReorder(order.items)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-mmc-red/30 bg-white px-3.5 py-2 text-xs font-semibold text-mmc-red hover:bg-mmc-red hover:text-white transition-colors cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> Order Again
+          </button>
         </div>
 
         {/* Razorpay Action if unpaid online order */}
@@ -388,13 +438,23 @@ export function OrderPage({
         </div>
       </div>
 
-      {/* UPI reference form */}
+      {/* UPI reference form + direct UPI deep link */}
       {order.paymentMethod === 'upi' && !order.upiReference && order.paymentStatus !== 'paid' && (
         <form
           onSubmit={handleUpiSubmit}
-          className="rounded-xl border border-mmc-line bg-white p-5 space-y-3"
+          className="rounded-xl border border-mmc-line bg-white p-5 space-y-3 print:hidden"
         >
-          <h2 className="text-base font-bold text-mmc-deep">Submit UPI Transaction Reference (UTR)</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-mmc-deep">Submit UPI Transaction Reference (UTR)</h2>
+            {order.upiLink && (
+              <a
+                href={order.upiLink}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-mmc-deep px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90"
+              >
+                Open UPI App <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+          </div>
           <p className="text-xs text-mmc-mute">
             Pay {formatPaise(order.totalPaise)} to UPI ID <strong>{shop.settings.upi_id}</strong> and enter the 12-digit reference number below.
           </p>
@@ -437,7 +497,9 @@ export function OrderPage({
                       {done ? '✓' : i + 1}
                     </span>
                     <span className={done ? 'font-semibold text-mmc-ink' : 'text-mmc-mute'}>
-                      {ORDER_STATUS_LABELS[step]}
+                      {step === 'delivered' && order.fulfilment === 'pickup'
+                        ? 'Collected'
+                        : ORDER_STATUS_LABELS[step]}
                     </span>
                   </li>
                 );
@@ -477,7 +539,12 @@ export function OrderPage({
             </div>
             <div>
               <dt className="text-xs text-mmc-mute">Phone</dt>
-              <dd className="font-medium tabular-nums">+91 {order.customerPhone}</dd>
+              <dd className="font-medium tabular-nums">
+                +91 {order.customerPhone}
+                {order.customerWhatsapp && order.customerWhatsapp !== order.customerPhone
+                  ? ` (WA: +91 ${order.customerWhatsapp})`
+                  : ''}
+              </dd>
             </div>
             <div className="sm:col-span-2">
               <dt className="text-xs text-mmc-mute">
@@ -485,9 +552,23 @@ export function OrderPage({
               </dt>
               <dd className="font-medium">
                 {order.address}
+                {order.area ? `, ${order.area}` : ''}
                 {order.landmark ? `, Near ${order.landmark}` : ''}
                 {order.pincode ? ` — ${order.pincode}` : ''}
               </dd>
+              {order.fulfilment === 'delivery' &&
+                order.latitude !== null &&
+                order.longitude !== null && (
+                  <a
+                    href={buildMapsPinUrl(order.latitude, order.longitude)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-mmc-red hover:underline print:hidden"
+                  >
+                    <MapPin className="h-3.5 w-3.5" /> Open delivery pin in Google Maps{' '}
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
             </div>
             <div>
               <dt className="text-xs text-mmc-mute">Payment Method</dt>
@@ -540,11 +621,11 @@ export function OrderPage({
 
       {/* Review form after delivery */}
       {order.status === 'delivered' && (
-        <section className="rounded-xl border border-mmc-line bg-white p-5">
+        <section className="rounded-xl border border-mmc-line bg-white p-5 print:hidden">
           <h2 className="text-lg font-bold text-mmc-deep">Rate Your Order</h2>
-          {reviewSubmitted ? (
-            <p className="mt-2 text-sm text-mmc-green font-medium">
-              Thank you! Your review has been sent to the shop for publishing.
+          {reviewSubmitted || order.hasReview ? (
+            <p className="mt-2 text-sm font-medium text-mmc-green">
+              Thank you! Your review has been received for this order.
             </p>
           ) : (
             <form onSubmit={handleReviewSubmit} className="mt-3 space-y-3">

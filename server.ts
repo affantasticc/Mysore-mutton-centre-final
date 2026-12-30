@@ -19,6 +19,7 @@ import {
   users,
 } from './src/db/schema.ts';
 import {
+  buildUpiDeepLink,
   buildWaMeUrl,
   effectiveUnitPricePaise,
   getAvailableDates,
@@ -184,8 +185,15 @@ const createOrderSchema = quoteRequestSchema.extend({
     .refine((v) => v.length === 10 || (v.length === 12 && v.startsWith('91')), {
       message: 'Please enter a valid 10-digit Indian mobile number.',
     }),
+  customerWhatsapp: z
+    .string()
+    .trim()
+    .optional()
+    .default('')
+    .transform((v) => v.replace(/\D/g, '')),
   customerEmail: z.string().trim().email().max(160).optional().or(z.literal('')),
   address: z.string().trim().max(400).optional().default(''),
+  area: z.string().trim().max(160).optional().default(''),
   landmark: z.string().trim().max(160).optional().default(''),
   instructions: z.string().trim().max(400).optional().default(''),
   deliveryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -365,26 +373,36 @@ async function loadOrderResponse(orderId: number, includeSecret = false) {
   const order = rows[0];
   if (!order) return null;
 
-  const items = await db.select().from(orderItems).where(eq(orderItems.orderId, order.id));
-  const history = await db
-    .select()
-    .from(orderHistory)
-    .where(eq(orderHistory.orderId, order.id))
-    .orderBy(desc(orderHistory.createdAt));
+  const [items, history, reviewRows, settings] = await Promise.all([
+    db.select().from(orderItems).where(eq(orderItems.orderId, order.id)),
+    db
+      .select()
+      .from(orderHistory)
+      .where(eq(orderHistory.orderId, order.id))
+      .orderBy(desc(orderHistory.createdAt)),
+    db.select({ id: reviews.id }).from(reviews).where(eq(reviews.orderId, order.id)).limit(1),
+    getSettingsMap(),
+  ]);
 
-  const settings = await getSettingsMap();
   const shopWhatsApp = settings['whatsapp'] || '8073765624';
+  const shopName = settings['shop_name'] || 'Mysore Mutton Center';
+  const upiId = settings['upi_id'] || '';
 
   const msgPayload: OrderMessagePayload = {
     orderId: order.id,
     code: order.code,
     customerName: order.customerName,
     customerPhone: order.customerPhone,
+    customerWhatsapp: order.customerWhatsapp || order.customerPhone,
     fulfilment: order.fulfilment,
     address: order.address,
+    area: order.area,
     pincode: order.pincode,
     landmark: order.landmark,
+    latitude: order.latitude,
+    longitude: order.longitude,
     deliveryDate: order.deliveryDate,
+    expectedEta: order.expectedEta,
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
     status: order.status,
@@ -402,13 +420,18 @@ async function loadOrderResponse(orderId: number, includeSecret = false) {
     fulfilment: order.fulfilment,
     customerName: order.customerName,
     customerPhone: order.customerPhone,
+    customerWhatsapp: order.customerWhatsapp || order.customerPhone,
     customerEmail: order.customerEmail,
     address: order.address,
+    area: order.area,
     pincode: order.pincode,
     landmark: order.landmark,
+    latitude: order.latitude,
+    longitude: order.longitude,
     instructions: order.instructions,
     distanceKm: order.distanceKm,
     deliveryDate: order.deliveryDate,
+    expectedEta: order.expectedEta,
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
     status: order.status,
@@ -420,12 +443,17 @@ async function loadOrderResponse(orderId: number, includeSecret = false) {
     razorpayOrderId: order.razorpayOrderId,
     razorpayPaymentId: order.razorpayPaymentId,
     upiReference: order.upiReference,
+    upiLink: buildUpiDeepLink(upiId, order.totalPaise, order.code, shopName),
+    hasReview: reviewRows.length > 0,
     whatsappCustomerStatus: order.whatsappCustomerStatus,
     whatsappCustomerDetail: order.whatsappCustomerDetail,
     whatsappShopStatus: order.whatsappShopStatus,
     whatsappShopDetail: order.whatsappShopDetail,
     whatsappShopUrl: buildWaMeUrl(shopWhatsApp, summaryText),
-    whatsappCustomerUrl: buildWaMeUrl(order.customerPhone, buildOrderSummaryText(msgPayload, false)),
+    whatsappCustomerUrl: buildWaMeUrl(
+      order.customerWhatsapp || order.customerPhone,
+      buildOrderSummaryText(msgPayload, false),
+    ),
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
     items,
@@ -465,11 +493,16 @@ async function markOrderPaidAndConfirm(
       code: order.code,
       customerName: order.customerName,
       customerPhone: order.customerPhone,
+      customerWhatsapp: order.customerWhatsapp || order.customerPhone,
       fulfilment: order.fulfilment,
       address: order.address,
+      area: order.area,
       pincode: order.pincode,
       landmark: order.landmark,
+      latitude: order.latitude,
+      longitude: order.longitude,
       deliveryDate: order.deliveryDate,
+      expectedEta: order.expectedEta,
       paymentMethod: order.paymentMethod,
       paymentStatus: 'paid',
       status: 'confirmed',
@@ -670,6 +703,17 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res: Response) =>
         ? 'upi_pending'
         : 'pending';
 
+    const whatsappDigits =
+      input.customerWhatsapp && input.customerWhatsapp.length >= 10
+        ? normalizeIndianPhone(input.customerWhatsapp).slice(-10)
+        : phoneDigits;
+    const expectedEta =
+      input.fulfilment === 'pickup'
+        ? 'Ready for collection on your chosen date'
+        : quote.etaMinutes
+          ? `Approx. ${quote.etaMinutes} min after dispatch`
+          : settings['eta_text'] || 'Delivery on your chosen date';
+
     const inserted = await db
       .insert(orders)
       .values({
@@ -679,13 +723,18 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res: Response) =>
         fulfilment: input.fulfilment,
         customerName: input.customerName,
         customerPhone: phoneDigits,
+        customerWhatsapp: whatsappDigits,
         customerEmail: input.customerEmail || req.user?.email || '',
         address: input.fulfilment === 'delivery' ? input.address : 'Store Pickup — Valmiki Road, Vontikoppal',
+        area: input.fulfilment === 'delivery' ? (input.area || quote.areaName) : 'Vontikoppal',
         pincode: input.fulfilment === 'delivery' ? input.pincode : '570002',
         landmark: input.landmark,
+        latitude: input.fulfilment === 'delivery' && typeof input.lat === 'number' ? input.lat : null,
+        longitude: input.fulfilment === 'delivery' && typeof input.lng === 'number' ? input.lng : null,
         instructions: input.instructions,
         distanceKm: quote.distanceKm,
         deliveryDate: input.deliveryDate,
+        expectedEta,
         paymentMethod: input.paymentMethod,
         paymentStatus: initialPaymentStatus,
         status: initialStatus,
@@ -730,9 +779,11 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res: Response) =>
         .set({
           name: input.customerName,
           phone: phoneDigits,
+          whatsapp: whatsappDigits,
           ...(input.fulfilment === 'delivery'
             ? {
                 address: input.address,
+                area: input.area || quote.areaName,
                 pincode: input.pincode,
                 landmark: input.landmark,
               }
@@ -750,11 +801,16 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res: Response) =>
           code: createdOrder.code,
           customerName: createdOrder.customerName,
           customerPhone: createdOrder.customerPhone,
+          customerWhatsapp: createdOrder.customerWhatsapp,
           fulfilment: createdOrder.fulfilment,
           address: createdOrder.address,
+          area: createdOrder.area,
           pincode: createdOrder.pincode,
           landmark: createdOrder.landmark,
+          latitude: createdOrder.latitude,
+          longitude: createdOrder.longitude,
           deliveryDate: createdOrder.deliveryDate,
+          expectedEta: createdOrder.expectedEta,
           paymentMethod: createdOrder.paymentMethod,
           paymentStatus: createdOrder.paymentStatus,
           status: createdOrder.status,
@@ -1004,11 +1060,16 @@ app.post('/api/orders/:code/resend-whatsapp', optionalAuth, async (req: AuthRequ
         code: order.code,
         customerName: order.customerName,
         customerPhone: order.customerPhone,
+        customerWhatsapp: order.customerWhatsapp || order.customerPhone,
         fulfilment: order.fulfilment,
         address: order.address,
+        area: order.area,
         pincode: order.pincode,
         landmark: order.landmark,
+        latitude: order.latitude,
+        longitude: order.longitude,
         deliveryDate: order.deliveryDate,
+        expectedEta: order.expectedEta,
         paymentMethod: order.paymentMethod,
         paymentStatus: order.paymentStatus,
         status: order.status,
@@ -1094,6 +1155,7 @@ app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
           orderToken: o.orderToken,
           fulfilment: o.fulfilment,
           deliveryDate: o.deliveryDate,
+          expectedEta: o.expectedEta,
           paymentMethod: o.paymentMethod,
           paymentStatus: o.paymentStatus,
           status: o.status,
@@ -1111,7 +1173,9 @@ app.get('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
         email: dbUser.email,
         name: dbUser.name,
         phone: dbUser.phone,
+        whatsapp: dbUser.whatsapp,
         address: dbUser.address,
+        area: dbUser.area,
         pincode: dbUser.pincode,
         landmark: dbUser.landmark,
         isAdmin: isAdminEmail(dbUser.email),
@@ -1129,7 +1193,9 @@ app.post('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
     const schema = z.object({
       name: z.string().trim().max(120).optional(),
       phone: z.string().trim().max(20).optional(),
+      whatsapp: z.string().trim().max(20).optional(),
       address: z.string().trim().max(400).optional(),
+      area: z.string().trim().max(160).optional(),
       pincode: z.string().trim().max(10).optional(),
       landmark: z.string().trim().max(160).optional(),
     });
@@ -1146,7 +1212,11 @@ app.post('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
         ...(parsed.data.phone !== undefined
           ? { phone: parsed.data.phone.replace(/\D/g, '').slice(-10) }
           : {}),
+        ...(parsed.data.whatsapp !== undefined
+          ? { whatsapp: parsed.data.whatsapp.replace(/\D/g, '').slice(-10) }
+          : {}),
         ...(parsed.data.address !== undefined ? { address: parsed.data.address } : {}),
+        ...(parsed.data.area !== undefined ? { area: parsed.data.area } : {}),
         ...(parsed.data.pincode !== undefined ? { pincode: parsed.data.pincode } : {}),
         ...(parsed.data.landmark !== undefined ? { landmark: parsed.data.landmark } : {}),
         updatedAt: new Date(),
@@ -1160,7 +1230,9 @@ app.post('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
         email: updated[0].email,
         name: updated[0].name,
         phone: updated[0].phone,
+        whatsapp: updated[0].whatsapp,
         address: updated[0].address,
+        area: updated[0].area,
         pincode: updated[0].pincode,
         landmark: updated[0].landmark,
         isAdmin: isAdminEmail(updated[0].email),
@@ -1179,12 +1251,14 @@ app.post('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
 app.get('/api/admin/overview', requireAdmin, async (_req: AuthRequest, res: Response) => {
   try {
     await ensureSeeded();
-    const [orderRows, prodRows, reviewRows, areaRows, couponRows] = await Promise.all([
+    const [orderRows, prodRows, catRows, reviewRows, areaRows, couponRows, settingsMap] = await Promise.all([
       db.select().from(orders).orderBy(desc(orders.createdAt)).limit(100),
       db.select().from(products).orderBy(products.sortOrder, products.id),
+      db.select().from(categories).orderBy(categories.sortOrder, categories.id),
       db.select().from(reviews).orderBy(desc(reviews.createdAt)).limit(50),
       db.select().from(serviceAreas).orderBy(serviceAreas.pincode),
       db.select().from(coupons).orderBy(desc(coupons.createdAt)),
+      getSettingsMap(),
     ]);
 
     const detailedOrders = await Promise.all(
@@ -1194,9 +1268,11 @@ app.get('/api/admin/overview', requireAdmin, async (_req: AuthRequest, res: Resp
     res.json({
       orders: detailedOrders.filter(Boolean),
       products: prodRows,
+      categories: catRows,
       reviews: reviewRows,
       areas: areaRows,
       coupons: couponRows,
+      settings: settingsMap,
       integrations: {
         razorpayConfigured: isRazorpayConfigured(),
         whatsappConfigured: isWhatsAppConfigured(),
@@ -1254,11 +1330,16 @@ app.patch('/api/admin/orders/:code/status', requireAdmin, async (req: AuthReques
           code: order.code,
           customerName: order.customerName,
           customerPhone: order.customerPhone,
+          customerWhatsapp: order.customerWhatsapp || order.customerPhone,
           fulfilment: order.fulfilment,
           address: order.address,
+          area: order.area,
           pincode: order.pincode,
           landmark: order.landmark,
+          latitude: order.latitude,
+          longitude: order.longitude,
           deliveryDate: order.deliveryDate,
+          expectedEta: order.expectedEta,
           paymentMethod: order.paymentMethod,
           paymentStatus: parsed.data.markPaid ? 'paid' : order.paymentStatus,
           status: parsed.data.status,
@@ -1278,6 +1359,54 @@ app.patch('/api/admin/orders/:code/status', requireAdmin, async (req: AuthReques
   }
 });
 
+app.post('/api/admin/products', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const schema = z.object({
+      categoryId: z.number().int().positive(),
+      name: z.string().trim().min(2).max(120),
+      description: z.string().trim().max(400).optional().default(''),
+      unit: z.enum(['kg', 'piece']).default('kg'),
+      pricePaise: z.number().int().min(1000).max(5000000),
+      offerPercent: z.number().int().min(0).max(90).optional().default(0),
+      featured: z.boolean().optional().default(false),
+      inStock: z.boolean().optional().default(true),
+      cutKey: z.enum(['', 'head', 'shoulder', 'chops', 'ribs', 'leg', 'trotters']).optional().default(''),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid product details.' });
+      return;
+    }
+    const baseSlug = parsed.data.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 60) || 'cut';
+    const slug = `${baseSlug}-${crypto.randomBytes(2).toString('hex')}`;
+    const inserted = await db
+      .insert(products)
+      .values({
+        categoryId: parsed.data.categoryId,
+        name: parsed.data.name,
+        slug,
+        description: parsed.data.description,
+        unit: parsed.data.unit,
+        pricePaise: parsed.data.pricePaise,
+        offerPercent: parsed.data.offerPercent,
+        featured: parsed.data.featured,
+        inStock: parsed.data.inStock,
+        available: true,
+        cutKey: parsed.data.cutKey,
+        sortOrder: 99,
+      })
+      .returning();
+    res.status(201).json({ product: inserted[0] });
+  } catch (error) {
+    console.error('Admin product create failed:', error);
+    res.status(500).json({ error: 'Could not create product.' });
+  }
+});
+
 app.patch('/api/admin/products/:id', requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const id = Number(req.params['id']);
@@ -1286,10 +1415,16 @@ app.patch('/api/admin/products/:id', requireAdmin, async (req: AuthRequest, res:
       return;
     }
     const schema = z.object({
+      name: z.string().trim().min(2).max(120).optional(),
+      description: z.string().trim().max(400).optional(),
+      categoryId: z.number().int().positive().optional(),
+      unit: z.enum(['kg', 'piece']).optional(),
       pricePaise: z.number().int().min(1000).max(5000000).optional(),
       offerPercent: z.number().int().min(0).max(90).optional(),
       inStock: z.boolean().optional(),
+      available: z.boolean().optional(),
       featured: z.boolean().optional(),
+      cutKey: z.enum(['', 'head', 'shoulder', 'chops', 'ribs', 'leg', 'trotters']).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -1338,6 +1473,222 @@ app.patch('/api/admin/reviews/:id', requireAdmin, async (req: AuthRequest, res: 
   } catch (error) {
     console.error('Admin review update failed:', error);
     res.status(500).json({ error: 'Could not update review.' });
+  }
+});
+
+app.put('/api/admin/settings', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const allowedKeys = [
+      'shop_name',
+      'tagline',
+      'address',
+      'phone',
+      'whatsapp',
+      'email',
+      'fssai',
+      'hours',
+      'delivery_charge_paise',
+      'delivery_radius_km',
+      'free_above_paise',
+      'min_order_paise',
+      'min_weight_grams',
+      'eta_text',
+      'upi_id',
+    ] as const;
+    const schema = z.object({
+      shop_name: z.string().trim().min(2).max(120).optional(),
+      tagline: z.string().trim().max(160).optional(),
+      address: z.string().trim().max(400).optional(),
+      phone: z.string().trim().max(30).optional(),
+      whatsapp: z.string().trim().max(30).optional(),
+      email: z.string().trim().max(160).optional(),
+      fssai: z.string().trim().max(40).optional(),
+      hours: z.string().trim().max(400).optional(),
+      delivery_charge_paise: z.union([z.number(), z.string()]).optional(),
+      delivery_radius_km: z.union([z.number(), z.string()]).optional(),
+      free_above_paise: z.union([z.number(), z.string()]).optional(),
+      min_order_paise: z.union([z.number(), z.string()]).optional(),
+      min_weight_grams: z.union([z.number(), z.string()]).optional(),
+      eta_text: z.string().trim().max(160).optional(),
+      upi_id: z.string().trim().max(120).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid shop settings.' });
+      return;
+    }
+
+    for (const key of allowedKeys) {
+      const value = parsed.data[key];
+      if (value !== undefined) {
+        const strValue = String(value).trim();
+        await db
+          .insert(shopSettings)
+          .values({ key, value: strValue, updatedAt: new Date() })
+          .onConflictDoUpdate({
+            target: shopSettings.key,
+            set: { value: strValue, updatedAt: new Date() },
+          });
+      }
+    }
+
+    const updatedMap = await getSettingsMap();
+    res.json({ settings: updatedMap });
+  } catch (error) {
+    console.error('Admin settings update failed:', error);
+    res.status(500).json({ error: 'Could not save shop settings.' });
+  }
+});
+
+app.post('/api/admin/areas', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const schema = z.object({
+      pincode: z.string().trim().regex(/^\d{6}$/, 'Enter a valid 6-digit PIN code.'),
+      name: z.string().trim().min(2).max(120),
+      chargePaise: z.number().int().min(0).max(100000).nullable().optional(),
+      etaMinutes: z.number().int().min(15).max(720).default(90),
+      active: z.boolean().optional().default(true),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid service area.' });
+      return;
+    }
+    const inserted = await db
+      .insert(serviceAreas)
+      .values({
+        pincode: parsed.data.pincode,
+        name: parsed.data.name,
+        chargePaise: parsed.data.chargePaise ?? null,
+        etaMinutes: parsed.data.etaMinutes,
+        active: parsed.data.active,
+      })
+      .onConflictDoUpdate({
+        target: serviceAreas.pincode,
+        set: {
+          name: parsed.data.name,
+          chargePaise: parsed.data.chargePaise ?? null,
+          etaMinutes: parsed.data.etaMinutes,
+          active: parsed.data.active,
+        },
+      })
+      .returning();
+    res.status(201).json({ area: inserted[0] });
+  } catch (error) {
+    console.error('Admin area create failed:', error);
+    res.status(500).json({ error: 'Could not save service area.' });
+  }
+});
+
+app.patch('/api/admin/areas/:id', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const id = Number(req.params['id']);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid area ID.' });
+      return;
+    }
+    const schema = z.object({
+      name: z.string().trim().min(2).max(120).optional(),
+      chargePaise: z.number().int().min(0).max(100000).nullable().optional(),
+      etaMinutes: z.number().int().min(15).max(720).optional(),
+      active: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid area update.' });
+      return;
+    }
+    const updated = await db
+      .update(serviceAreas)
+      .set(parsed.data)
+      .where(eq(serviceAreas.id, id))
+      .returning();
+    if (!updated[0]) {
+      res.status(404).json({ error: 'Service area not found.' });
+      return;
+    }
+    res.json({ area: updated[0] });
+  } catch (error) {
+    console.error('Admin area update failed:', error);
+    res.status(500).json({ error: 'Could not update service area.' });
+  }
+});
+
+app.post('/api/admin/coupons', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const schema = z.object({
+      code: z.string().trim().min(3).max(30).transform((v) => v.toUpperCase().replace(/[^A-Z0-9]/g, '')),
+      percentOff: z.number().int().min(0).max(90).optional().default(0),
+      flatPaise: z.number().int().min(0).max(1000000).optional().default(0),
+      minOrderPaise: z.number().int().min(0).max(5000000).optional().default(0),
+      active: z.boolean().optional().default(true),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid coupon details.' });
+      return;
+    }
+    const inserted = await db
+      .insert(coupons)
+      .values(parsed.data)
+      .onConflictDoUpdate({
+        target: coupons.code,
+        set: {
+          percentOff: parsed.data.percentOff,
+          flatPaise: parsed.data.flatPaise,
+          minOrderPaise: parsed.data.minOrderPaise,
+          active: parsed.data.active,
+        },
+      })
+      .returning();
+    res.status(201).json({ coupon: inserted[0] });
+  } catch (error) {
+    console.error('Admin coupon create failed:', error);
+    res.status(500).json({ error: 'Could not save coupon.' });
+  }
+});
+
+app.patch('/api/admin/coupons/:id', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const id = Number(req.params['id']);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid coupon ID.' });
+      return;
+    }
+    const schema = z.object({ active: z.boolean() });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid coupon update.' });
+      return;
+    }
+    const updated = await db
+      .update(coupons)
+      .set({ active: parsed.data.active })
+      .where(eq(coupons.id, id))
+      .returning();
+    if (!updated[0]) {
+      res.status(404).json({ error: 'Coupon not found.' });
+      return;
+    }
+    res.json({ coupon: updated[0] });
+  } catch (error) {
+    console.error('Admin coupon update failed:', error);
+    res.status(500).json({ error: 'Could not update coupon.' });
+  }
+});
+
+app.delete('/api/admin/coupons/:id', requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const id = Number(req.params['id']);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid coupon ID.' });
+      return;
+    }
+    await db.delete(coupons).where(eq(coupons.id, id));
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Admin coupon delete failed:', error);
+    res.status(500).json({ error: 'Could not delete coupon.' });
   }
 });
 

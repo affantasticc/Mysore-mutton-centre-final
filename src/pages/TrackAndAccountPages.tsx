@@ -2,21 +2,25 @@ import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
   LogOut,
-  MapPin,
-  MessageCircle,
-  Phone,
+  RotateCcw,
   Search,
   User,
 } from 'lucide-react';
+import { ContactDetails } from '../components/ContactDetails.tsx';
 import { authFetch, logOut, signInWithGoogle } from '../lib/firebase.ts';
 import {
-  buildWaMeUrl,
   formatDateTime,
   formatDeliveryDate,
   formatPaise,
   ORDER_STATUS_LABELS,
 } from '../lib/shop-data.ts';
-import type { OrderRecord, ShopPayload, UserProfile } from '../types/shop.ts';
+import type {
+  AccountOrderSummary,
+  OrderItem,
+  OrderRecord,
+  ShopPayload,
+  UserProfile,
+} from '../types/shop.ts';
 
 interface TrackPageProps {
   onFoundOrder: (order: OrderRecord) => void;
@@ -111,22 +115,11 @@ export function TrackPage({ onFoundOrder }: TrackPageProps) {
 
 interface AccountPageProps {
   user: UserProfile | null;
-  orders: Array<{
-    id: number;
-    code: string;
-    orderToken: string;
-    fulfilment: string;
-    deliveryDate: string;
-    paymentMethod: string;
-    paymentStatus: string;
-    status: string;
-    totalPaise: number;
-    whatsappCustomerStatus: string;
-    createdAt: string;
-  }>;
+  orders: AccountOrderSummary[];
   authLoading: boolean;
   onProfileUpdated: (user: UserProfile) => void;
   onOpenOrder: (code: string, orderToken: string) => void;
+  onReorder: (items: OrderItem[]) => void;
   onNavigate: (path: string) => void;
 }
 
@@ -136,11 +129,14 @@ export function AccountPage({
   authLoading,
   onProfileUpdated,
   onOpenOrder,
+  onReorder,
   onNavigate,
 }: AccountPageProps) {
   const [name, setName] = useState(user?.name || '');
   const [phone, setPhone] = useState(user?.phone || '');
+  const [whatsapp, setWhatsapp] = useState(user?.whatsapp || '');
   const [address, setAddress] = useState(user?.address || '');
+  const [area, setArea] = useState(user?.area || '');
   const [pincode, setPincode] = useState(user?.pincode || '');
   const [landmark, setLandmark] = useState(user?.landmark || '');
   const [saving, setSaving] = useState(false);
@@ -151,7 +147,9 @@ export function AccountPage({
     if (user) {
       setName(user.name || '');
       setPhone(user.phone || '');
+      setWhatsapp(user.whatsapp || '');
       setAddress(user.address || '');
+      setArea(user.area || '');
       setPincode(user.pincode || '');
       setLandmark(user.landmark || '');
     }
@@ -173,7 +171,7 @@ export function AccountPage({
     try {
       const res = await authFetch('/api/me', {
         method: 'POST',
-        body: JSON.stringify({ name, phone, address, pincode, landmark }),
+        body: JSON.stringify({ name, phone, whatsapp, address, area, pincode, landmark }),
       });
       const data = await res.json();
       if (res.ok && data.user) {
@@ -268,14 +266,26 @@ export function AccountPage({
               className="mt-1 w-full rounded-lg border border-mmc-line bg-mmc-paper px-3 py-2 text-sm"
             />
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-mmc-mute">WhatsApp Phone</label>
-            <input
-              type="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-mmc-line bg-mmc-paper px-3 py-2 text-sm tabular-nums"
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-mmc-mute">Mobile Phone</label>
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-mmc-line bg-mmc-paper px-3 py-2 text-sm tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-mmc-mute">WhatsApp Number</label>
+              <input
+                type="tel"
+                value={whatsapp}
+                onChange={(e) => setWhatsapp(e.target.value)}
+                placeholder="If different"
+                className="mt-1 w-full rounded-lg border border-mmc-line bg-mmc-paper px-3 py-2 text-sm tabular-nums"
+              />
+            </div>
           </div>
           <div>
             <label className="block text-xs font-semibold text-mmc-mute">Address</label>
@@ -286,7 +296,17 @@ export function AccountPage({
               className="mt-1 w-full rounded-lg border border-mmc-line bg-mmc-paper px-3 py-2 text-sm"
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-mmc-mute">Area</label>
+              <input
+                type="text"
+                value={area}
+                onChange={(e) => setArea(e.target.value)}
+                placeholder="Vontikoppal"
+                className="mt-1 w-full rounded-lg border border-mmc-line bg-mmc-paper px-3 py-2 text-sm"
+              />
+            </div>
             <div>
               <label className="block text-xs font-semibold text-mmc-mute">Pincode</label>
               <input
@@ -347,13 +367,22 @@ export function AccountPage({
                       {formatDateTime(order.createdAt)}
                     </p>
                   </div>
-                  <div className="flex items-center gap-4">
-                    <strong className="text-sm font-bold tabular-nums">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <strong className="mr-2 text-sm font-bold tabular-nums">
                       {formatPaise(order.totalPaise)}
                     </strong>
+                    {order.items?.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onReorder(order.items)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-mmc-line px-3 py-1.5 text-xs font-semibold text-mmc-ink hover:border-mmc-red cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" /> Reorder
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => onOpenOrder(order.code, order.orderToken)}
+                      onClick={() => onOpenOrder(order.code, order.orderToken || '')}
                       className="rounded-lg border border-mmc-red px-3 py-1.5 text-xs font-semibold text-mmc-red hover:bg-mmc-cream cursor-pointer"
                     >
                       View Order
@@ -377,18 +406,80 @@ export function InfoPage({
   shop: ShopPayload;
 }) {
   const s = shop.settings;
-  const waUrl = buildWaMeUrl(s.whatsapp, 'Namaskara Mysore Mutton Center, I have an enquiry.');
 
   if (page === 'about') {
+    const steps = [
+      {
+        num: '01',
+        title: 'Choose your cut & weight',
+        desc: 'Select from 13 fresh mutton cuts down to 50 grams, with optional cooking instructions.',
+      },
+      {
+        num: '02',
+        title: 'Confirm & pay securely',
+        desc: 'Pay online with Razorpay, UPI, or Cash on Delivery and receive your order code.',
+      },
+      {
+        num: '03',
+        title: 'Cut fresh & quality checked',
+        desc: 'We cut every order fresh on your selected date and check weight and quality before packing.',
+      },
+      {
+        num: '04',
+        title: 'Track to your doorstep',
+        desc: 'Follow each stage live on Track Order and receive updates on WhatsApp.',
+      },
+    ];
+
     return (
-      <div className="mx-auto max-w-[820px] px-4 py-12 space-y-6">
-        <h1 className="text-3xl font-bold text-mmc-deep">About Mysore Mutton Center</h1>
-        <p className="text-base leading-relaxed text-mmc-ink">
-          Founded by <strong>Taj Qureshi</strong> in 2001, Mysore Mutton Center has served Vontikoppal and families across Mysore with fresh, hygienically cut local goat meat for over two decades.
-        </p>
-        <p className="text-base leading-relaxed text-mmc-mute">
-          Every order is cut fresh to your chosen weight and style on the morning of delivery or pickup. Our shop is FSSAI licensed ({s.fssai}) and committed to honest weights, clean preparation, and prompt local service.
-        </p>
+      <div className="mx-auto max-w-[920px] px-4 py-12 space-y-10">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-mmc-red">
+            Serving Mysore Since 2001
+          </p>
+          <h1 className="mt-1 text-3xl font-bold text-mmc-deep">About Mysore Mutton Center</h1>
+          <p className="mt-3 text-base leading-relaxed text-mmc-ink">
+            Founded by <strong>Taj Qureshi</strong> in 2001, Mysore Mutton Center has served Vontikoppal and families across Mysore with fresh, hygienically cut local goat meat for over two decades.
+          </p>
+        </div>
+
+        <figure className="grid gap-6 rounded-2xl border border-mmc-line bg-white p-6 shadow-sm sm:grid-cols-12 sm:items-center">
+          <img
+            src="/assets/brand/founder-taj-qureshi.jpg"
+            alt="Taj Qureshi, CEO and Founder of Mysore Mutton Center"
+            className="aspect-[3/4] w-full rounded-xl object-cover object-top sm:col-span-4"
+          />
+          <figcaption className="sm:col-span-8">
+            <h2 className="text-2xl font-bold text-mmc-deep">Taj Qureshi</h2>
+            <p className="mt-0.5 text-sm font-medium text-mmc-mute">
+              CEO &amp; Founder, Mysore Mutton Center — Serving People Since 2001.
+            </p>
+            <blockquote className="mt-4 border-l-4 border-mmc-red pl-4 text-sm italic leading-relaxed text-mmc-ink">
+              &ldquo;Serving with trust, quality and dedication since 2001. Every cut tells a story of freshness, every customer a story of trust. Our journey is built on the love and support of our people.&rdquo;
+            </blockquote>
+            <p className="mt-4 text-xs font-semibold uppercase tracking-wider text-mmc-deep">
+              FSSAI Reg. No. {s.fssai || '21226199000799'}
+            </p>
+          </figcaption>
+        </figure>
+
+        <div>
+          <h2 className="text-2xl font-bold text-mmc-deep">How an order works</h2>
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            {steps.map((st) => (
+              <div key={st.num} className="rounded-xl border border-mmc-line bg-white p-5">
+                <span className="font-display text-2xl font-bold text-mmc-red">{st.num}</span>
+                <h3 className="mt-1 text-base font-semibold text-mmc-deep">{st.title}</h3>
+                <p className="mt-1 text-sm text-mmc-mute">{st.desc}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <h2 className="mb-4 text-2xl font-bold text-mmc-deep">Visit Our Shop</h2>
+          <ContactDetails settings={s} />
+        </div>
       </div>
     );
   }
@@ -396,30 +487,16 @@ export function InfoPage({
   if (page === 'contact') {
     return (
       <div className="mx-auto max-w-[820px] px-4 py-12 space-y-6">
-        <h1 className="text-3xl font-bold text-mmc-deep">Contact &amp; Shop Location</h1>
-        <div className="rounded-2xl border border-mmc-line bg-white p-6 space-y-4 text-sm">
-          <p className="flex items-start gap-2.5">
-            <MapPin className="mt-0.5 h-5 w-5 shrink-0 text-mmc-red" />
-            <span>{s.address}</span>
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-mmc-red">
+            Vontikoppal, Mysore
           </p>
-          <p className="whitespace-pre-line text-mmc-mute">{s.hours}</p>
-          <div className="flex flex-wrap gap-3 pt-2">
-            <a
-              href={`tel:+91${s.phone}`}
-              className="inline-flex items-center gap-2 rounded-lg bg-mmc-red px-4 py-2.5 font-semibold text-white"
-            >
-              <Phone className="h-4 w-4" /> Call {s.phone}
-            </a>
-            <a
-              href={waUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 rounded-lg bg-mmc-green px-4 py-2.5 font-semibold text-white"
-            >
-              <MessageCircle className="h-4 w-4" /> WhatsApp {s.whatsapp}
-            </a>
-          </div>
+          <h1 className="mt-1 text-3xl font-bold text-mmc-deep">Contact &amp; Shop Details</h1>
+          <p className="mt-2 text-sm text-mmc-mute">
+            Call, WhatsApp, or visit Mysore Mutton Center during opening hours. Closed on Mondays.
+          </p>
         </div>
+        <ContactDetails settings={s} />
       </div>
     );
   }
@@ -431,23 +508,57 @@ export function InfoPage({
   };
 
   return (
-    <div className="mx-auto max-w-[780px] px-4 py-12 space-y-4">
-      <h1 className="text-3xl font-bold text-mmc-deep">{headings[page]}</h1>
-      {page === 'privacy' && (
-        <p className="text-sm leading-relaxed text-mmc-mute">
-          Mysore Mutton Center collects your name, phone number, and Mysore delivery address solely to process, deliver, and send WhatsApp order confirmations. Online payments are handled securely by Razorpay; we never store card or bank credentials on our servers.
+    <div className="mx-auto max-w-[820px] px-4 py-12 space-y-6">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-wider text-mmc-red">
+          Mysore Mutton Center · FSSAI Reg. No. {s.fssai || '21226199000799'}
         </p>
-      )}
-      {page === 'terms' && (
-        <p className="text-sm leading-relaxed text-mmc-mute">
-          All meat cuts are weighed fresh before dispatch. Prices shown are per kg (or per set/piece where specified). Home delivery requires a minimum total weight of {(s.min_weight_grams / 1000).toFixed(0)} kg within our serviceable Mysore area. The shop is closed on Mondays.
+        <h1 className="mt-1 text-3xl font-bold text-mmc-deep">{headings[page]}</h1>
+      </div>
+
+      <div className="rounded-xl border border-mmc-line bg-white p-6 space-y-4 text-sm leading-relaxed text-mmc-ink">
+        {page === 'privacy' && (
+          <>
+            <p>
+              Mysore Mutton Center collects your name, phone number, optional WhatsApp number, email address, delivery address, and optional map coordinates solely to process your order, arrange delivery in Mysore, and send order confirmation updates.
+            </p>
+            <p>
+              Online payments are handled directly by Razorpay over encrypted connections. We never store your card numbers, CVV, or banking passwords on our servers.
+            </p>
+          </>
+        )}
+        {page === 'terms' && (
+          <>
+            <p>
+              All mutton cuts are prepared fresh to order and weighed before dispatch. Prices shown are per kg (or per set/piece where indicated).
+            </p>
+            <p>
+              Home delivery requires a minimum total weight of{' '}
+              <strong>{(s.min_weight_grams / 1000).toFixed(0)} kg</strong> within our{' '}
+              <strong>{s.delivery_radius_km} km</strong> delivery radius of Vontikoppal, Mysore. Store pickup has no minimum weight requirement.
+            </p>
+            <p>
+              Shop hours: Tuesday–Saturday 7:30 AM to 9:00 PM, Sunday 6:30 AM to 8:30 PM. Closed on Mondays (holiday).
+            </p>
+          </>
+        )}
+        {page === 'refunds' && (
+          <>
+            <p>
+              Because fresh meat is perishable and cut specifically to each customer&apos;s order, cancellations must be requested before preparation begins by calling{' '}
+              <strong>+91 {s.phone}</strong> or messaging WhatsApp <strong>+91 {s.whatsapp}</strong>.
+            </p>
+            <p>
+              Approved refunds for online Razorpay payments are returned to the original payment method within 5–7 business days.
+            </p>
+          </>
+        )}
+        <p className="border-t border-mmc-line pt-3 text-xs text-mmc-mute">
+          Draft policy wording — contact the shop for any clarifications before ordering.
         </p>
-      )}
-      {page === 'refunds' && (
-        <p className="text-sm leading-relaxed text-mmc-mute">
-          Because fresh meat is perishable and cut to order, cancellations must be requested before preparation begins by calling {s.phone} or messaging {s.whatsapp}. Approved refunds for online Razorpay payments are returned to the original payment method within 5–7 business days.
-        </p>
-      )}
+      </div>
+
+      <ContactDetails settings={s} compact />
     </div>
   );
 }

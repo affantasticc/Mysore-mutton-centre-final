@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { orders, whatsappLogs } from '../db/schema.ts';
 import {
+  buildMapsPinUrl,
   formatDeliveryDate,
   formatItemQty,
   formatPaise,
@@ -26,11 +27,16 @@ export interface OrderMessagePayload {
   code: string;
   customerName: string;
   customerPhone: string;
+  customerWhatsapp?: string;
   fulfilment: string;
   address: string;
+  area?: string;
   pincode: string;
   landmark: string;
+  latitude?: number | null;
+  longitude?: number | null;
   deliveryDate: string;
+  expectedEta?: string;
   paymentMethod: string;
   paymentStatus: string;
   status: string;
@@ -46,26 +52,47 @@ export function buildOrderSummaryText(order: OrderMessagePayload, forShop = fals
   const statusLabel = ORDER_STATUS_LABELS[order.status] || order.status;
   const payMethod = PAYMENT_METHOD_LABELS[order.paymentMethod] || order.paymentMethod;
   const payStatus = PAYMENT_STATUS_LABELS[order.paymentStatus] || order.paymentStatus;
+  const addressParts = [
+    order.address,
+    order.area ? order.area : '',
+    order.landmark ? `Near ${order.landmark}` : '',
+    order.pincode ? `Mysore ${order.pincode}` : '',
+  ].filter(Boolean);
   const fulfilmentLine =
     order.fulfilment === 'pickup'
-      ? 'Store Pickup — Valmiki Road, Vontikoppal, Mysore'
-      : `Delivery: ${order.address}${order.landmark ? `, Near ${order.landmark}` : ''}, Mysore ${order.pincode}`;
+      ? 'Store Pickup — Valmiki Road, Vontikoppal, Mysore 570002'
+      : `Delivery: ${addressParts.join(', ')}`;
+  const mapLine =
+    order.fulfilment === 'delivery' &&
+    typeof order.latitude === 'number' &&
+    typeof order.longitude === 'number'
+      ? `Map pin: ${buildMapsPinUrl(order.latitude, order.longitude)}`
+      : '';
+  const waDiffLine =
+    order.customerWhatsapp && order.customerWhatsapp !== order.customerPhone
+      ? `WhatsApp: +91 ${normalizeIndianPhone(order.customerWhatsapp).slice(-10)}`
+      : '';
 
   if (forShop) {
     return [
-      `NEW CONFIRMED ORDER — Mysore Mutton Center`,
+      `NEW ORDER — Mysore Mutton Center`,
       `Order: ${order.code}`,
       `Status: ${statusLabel}`,
-      `Customer: ${order.customerName} (${order.customerPhone})`,
+      `Customer: ${order.customerName} (+91 ${normalizeIndianPhone(order.customerPhone).slice(-10)})`,
+      waDiffLine,
       fulfilmentLine,
-      `Date: ${formatDeliveryDate(order.deliveryDate)}`,
+      mapLine,
+      `Date: ${formatDeliveryDate(order.deliveryDate)}${order.expectedEta ? ` (${order.expectedEta})` : ''}`,
       ``,
       `Items:`,
       ...lines,
       ``,
       `Total: ${formatPaise(order.totalPaise)}`,
       `Payment: ${payMethod} — ${payStatus}${order.razorpayPaymentId ? ` (ID: ${order.razorpayPaymentId})` : ''}`,
-    ].join('\n');
+    ]
+      .filter((line) => line !== undefined && !(line === '' && false))
+      .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+      .join('\n');
   }
 
   return [
@@ -73,8 +100,9 @@ export function buildOrderSummaryText(order: OrderMessagePayload, forShop = fals
     `Your order with *Mysore Mutton Center* is *${statusLabel}*!`,
     ``,
     `Order Code: ${order.code}`,
-    `Date: ${formatDeliveryDate(order.deliveryDate)}`,
+    `Date: ${formatDeliveryDate(order.deliveryDate)}${order.expectedEta ? ` (${order.expectedEta})` : ''}`,
     fulfilmentLine,
+    mapLine,
     ``,
     `Items:`,
     ...lines,
@@ -83,8 +111,14 @@ export function buildOrderSummaryText(order: OrderMessagePayload, forShop = fals
     `Payment: ${payMethod} (${payStatus})${order.razorpayPaymentId ? `\nPayment ID: ${order.razorpayPaymentId}` : ''}`,
     ``,
     `Thank you for trusting Mysore Mutton Center since 2001.`,
-    `Questions? Call 9945396936 or reply to this message.`,
-  ].join('\n');
+    `FSSAI Reg. No. 21226199000799`,
+    `Call: +91 9945396936 | WhatsApp: +91 8073765624`,
+  ]
+    .filter((line) => line !== '')
+    .join('\n')
+    .replace('Items:', '\nItems:')
+    .replace('Total:', '\nTotal:')
+    .replace('Thank you', '\nThank you');
 }
 
 export function buildStatusUpdateText(order: OrderMessagePayload): string {
@@ -93,7 +127,7 @@ export function buildStatusUpdateText(order: OrderMessagePayload): string {
     `Mysore Mutton Center — Order Update`,
     `Hi ${order.customerName}, your order *${order.code}* is now: *${statusLabel}*.`,
     `Total: ${formatPaise(order.totalPaise)} | Date: ${formatDeliveryDate(order.deliveryDate)}`,
-    `For help, call 9945396936.`,
+    `For help, call +91 9945396936 or WhatsApp +91 8073765624.`,
   ].join('\n');
 }
 
@@ -207,8 +241,9 @@ export async function dispatchOrderWhatsAppConfirmation(
       ? buildOrderSummaryText(order, false)
       : buildStatusUpdateText(order);
 
+  const customerTargetPhone = order.customerWhatsapp || order.customerPhone;
   const customerResult = await sendMetaWhatsAppMessage(
-    order.customerPhone,
+    customerTargetPhone,
     customerText,
     eventType === 'order_confirmed'
       ? {
@@ -223,7 +258,7 @@ export async function dispatchOrderWhatsAppConfirmation(
   await db.insert(whatsappLogs).values({
     orderId: order.orderId,
     recipientRole: 'customer',
-    recipientPhone: normalizeIndianPhone(order.customerPhone),
+    recipientPhone: normalizeIndianPhone(customerTargetPhone),
     eventType,
     providerStatus: customerResult.status,
     messageId: customerResult.messageId,
