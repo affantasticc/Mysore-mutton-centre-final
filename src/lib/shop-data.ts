@@ -1,0 +1,350 @@
+export const SHOP_COORDS = {
+  lat: 12.3186,
+  lng: 76.6238,
+};
+
+export const ORDER_STATUS_LABELS: Record<string, string> = {
+  placed: 'Order placed',
+  confirmed: 'Order confirmed',
+  processing: 'Processing',
+  quality_check: 'Quality checking',
+  ready: 'Ready for dispatch',
+  out_for_delivery: 'Out for delivery',
+  delivered: 'Delivered',
+  cancelled: 'Order cancelled',
+  rejected: 'Order rejected',
+  delivery_failed: 'Delivery failed',
+};
+
+export const ORDER_TIMELINE_STEPS = [
+  'placed',
+  'confirmed',
+  'processing',
+  'quality_check',
+  'ready',
+  'out_for_delivery',
+  'delivered',
+] as const;
+
+export const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  online: 'Online (Razorpay)',
+  cod: 'Cash on delivery',
+  upi: 'UPI / QR Transfer',
+};
+
+export const PAYMENT_STATUS_LABELS: Record<string, string> = {
+  pending: 'Payment pending',
+  paid: 'Paid via Razorpay',
+  failed: 'Payment failed',
+  cod_due: 'Pay on delivery',
+  upi_pending: 'UPI verification pending',
+};
+
+export const formatPaise = (paise: number): string =>
+  '₹' +
+  (paise / 100).toLocaleString('en-IN', {
+    minimumFractionDigits: paise % 100 ? 2 : 0,
+    maximumFractionDigits: 2,
+  });
+
+export const formatGrams = (grams: number): string =>
+  grams >= 1000 ? `${Number((grams / 1000).toFixed(2))} kg` : `${grams} g`;
+
+export const formatItemQty = (item: { grams?: number | null; qty: number; unit?: string }): string =>
+  item.grams ? `${formatGrams(item.grams)} × ${item.qty}` : `${item.qty} ${item.unit === 'piece' ? 'pc' : 'item'}`;
+
+export const formatDateTime = (iso?: string | Date | null): string => {
+  if (!iso) return '';
+  return new Date(iso).toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+};
+
+export const formatDeliveryDate = (ymd: string): string => {
+  if (!ymd) return '';
+  const [y, m, d] = ymd.split('-').map(Number);
+  if (!y || !m || !d) return ymd;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.toLocaleDateString('en-IN', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  });
+};
+
+export function normalizeIndianPhone(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length === 10) return `91${digits}`;
+  if (digits.length === 12 && digits.startsWith('91')) return digits;
+  if (digits.length === 11 && digits.startsWith('0')) return `91${digits.slice(1)}`;
+  return digits;
+}
+
+export function buildWaMeUrl(phone: string, text: string): string {
+  const clean = normalizeIndianPhone(phone || '8073765624');
+  return `https://wa.me/${clean}?text=${encodeURIComponent(text)}`;
+}
+
+export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function getAvailableDates(count = 6): string[] {
+  const out: string[] = [];
+  const now = new Date();
+  // Convert to IST (+05:30)
+  const istNow = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+  const cursor = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()));
+  while (out.length < count) {
+    // Monday (1) is closed holiday
+    if (cursor.getUTCDay() !== 1) {
+      out.push(cursor.toISOString().slice(0, 10));
+    }
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return out;
+}
+
+export function effectiveUnitPricePaise(pricePaise: number, offerPercent: number): number {
+  if (!offerPercent || offerPercent <= 0) return pricePaise;
+  const clamped = Math.min(90, Math.max(0, offerPercent));
+  return Math.round((pricePaise * (100 - clamped)) / 100);
+}
+
+export function linePricePaise(
+  unit: string,
+  unitPricePaise: number,
+  grams: number | null | undefined,
+  qty: number,
+): number {
+  if (unit === 'kg') {
+    const g = grams ?? 500;
+    const perUnit = Math.floor((unitPricePaise * g + 500) / 1000);
+    return perUnit * qty;
+  }
+  return unitPricePaise * qty;
+}
+
+export const DEFAULT_SHOP_SETTINGS: Record<string, string> = {
+  shop_name: 'Mysore Mutton Center',
+  tagline: 'Fresh Meat. Quality You Trust.',
+  address:
+    'No. 2599, D-6, 6/1, 6/A, 3rd Main Road, Valmiki Road, Vontikoppal, Mysore Mahanagar Palike III Circle, Mysore, Karnataka 570002',
+  phone: '9945396936',
+  whatsapp: '8073765624',
+  email: 'mysoremuttoncenter@gmail.com',
+  fssai: '21226199000799',
+  hours:
+    'Tuesday to Saturday: 7:30 AM to 9:00 PM\nSunday: 6:30 AM to 8:30 PM\nMonday: Closed (holiday)',
+  delivery_charge_paise: '4000',
+  delivery_radius_km: '5',
+  free_above_paise: '0',
+  min_order_paise: '0',
+  min_weight_grams: '1000',
+  eta_text: 'Delivery on your chosen date',
+  upi_id: '',
+};
+
+export const SEED_CATEGORIES = [
+  {
+    name: 'Fresh Mutton',
+    slug: 'fresh-mutton',
+    description: 'Everyday cuts for curry, biryani and fry',
+    sortOrder: 1,
+  },
+  {
+    name: 'Special Mutton Cuts',
+    slug: 'special-cuts',
+    description: 'Whole and speciality cuts',
+    sortOrder: 2,
+  },
+];
+
+export const SEED_PRODUCTS = [
+  {
+    categorySlug: 'fresh-mutton',
+    name: 'Regular Mutton',
+    slug: 'regular-mutton',
+    description: 'Mixed pieces with bone for home curries.',
+    unit: 'kg',
+    pricePaise: 82000,
+    offerPercent: 0,
+    featured: true,
+    cutKey: 'chops',
+    sortOrder: 1,
+  },
+  {
+    categorySlug: 'fresh-mutton',
+    name: 'Boneless Mutton',
+    slug: 'boneless-mutton',
+    description: 'Cleaned boneless pieces.',
+    unit: 'kg',
+    pricePaise: 125000,
+    offerPercent: 0,
+    featured: true,
+    cutKey: 'leg',
+    sortOrder: 2,
+  },
+  {
+    categorySlug: 'fresh-mutton',
+    name: 'Curry Cut Mutton',
+    slug: 'curry-cut-mutton',
+    description: 'Even medium pieces, ready for the pot.',
+    unit: 'kg',
+    pricePaise: 82000,
+    offerPercent: 0,
+    featured: true,
+    cutKey: 'shoulder',
+    sortOrder: 3,
+  },
+  {
+    categorySlug: 'fresh-mutton',
+    name: 'Mutton Keema (with bone)',
+    slug: 'mutton-keema-with-bone',
+    description: 'Fresh mince made with bone.',
+    unit: 'kg',
+    pricePaise: 82000,
+    offerPercent: 0,
+    featured: false,
+    cutKey: 'shoulder',
+    sortOrder: 4,
+  },
+  {
+    categorySlug: 'fresh-mutton',
+    name: 'Mutton Keema (without bone)',
+    slug: 'mutton-keema-without-bone',
+    description: 'Fresh boneless mince.',
+    unit: 'kg',
+    pricePaise: 125000,
+    offerPercent: 0,
+    featured: false,
+    cutKey: 'leg',
+    sortOrder: 5,
+  },
+  {
+    categorySlug: 'fresh-mutton',
+    name: 'Mutton Chops',
+    slug: 'mutton-chops',
+    description: 'Chops with bone.',
+    unit: 'kg',
+    pricePaise: 82000,
+    offerPercent: 0,
+    featured: true,
+    cutKey: 'chops',
+    sortOrder: 6,
+  },
+  {
+    categorySlug: 'fresh-mutton',
+    name: 'Mutton Ribs',
+    slug: 'mutton-ribs',
+    description: 'Rib pieces.',
+    unit: 'kg',
+    pricePaise: 82000,
+    offerPercent: 0,
+    featured: false,
+    cutKey: 'ribs',
+    sortOrder: 7,
+  },
+  {
+    categorySlug: 'fresh-mutton',
+    name: 'Boti (1 set)',
+    slug: 'boti-1-set',
+    description: 'One set of cleaned goat tripe and intestines.',
+    unit: 'piece',
+    pricePaise: 40000,
+    offerPercent: 0,
+    featured: false,
+    cutKey: 'ribs',
+    sortOrder: 8,
+  },
+  {
+    categorySlug: 'fresh-mutton',
+    name: 'Mutton Paya (4 legs)',
+    slug: 'mutton-paya-4-legs',
+    description: 'Four goat legs for paya.',
+    unit: 'piece',
+    pricePaise: 30000,
+    offerPercent: 0,
+    featured: false,
+    cutKey: 'trotters',
+    sortOrder: 9,
+  },
+  {
+    categorySlug: 'special-cuts',
+    name: 'Mutton Leg',
+    slug: 'mutton-leg',
+    description: 'Sold by weight.',
+    unit: 'kg',
+    pricePaise: 82000,
+    offerPercent: 0,
+    featured: false,
+    cutKey: 'leg',
+    sortOrder: 10,
+  },
+  {
+    categorySlug: 'special-cuts',
+    name: 'Mutton Shoulder',
+    slug: 'mutton-shoulder',
+    description: 'Shoulder cut.',
+    unit: 'kg',
+    pricePaise: 82000,
+    offerPercent: 0,
+    featured: false,
+    cutKey: 'shoulder',
+    sortOrder: 11,
+  },
+  {
+    categorySlug: 'special-cuts',
+    name: 'Head Meat',
+    slug: 'head-meat',
+    description: 'Meat from the head.',
+    unit: 'kg',
+    pricePaise: 32000,
+    offerPercent: 0,
+    featured: false,
+    cutKey: 'head',
+    sortOrder: 12,
+  },
+  {
+    categorySlug: 'special-cuts',
+    name: 'Mutton Soup Bones',
+    slug: 'mutton-soup-bones',
+    description: 'Bones for soup and stock.',
+    unit: 'kg',
+    pricePaise: 40000,
+    offerPercent: 0,
+    featured: false,
+    cutKey: 'trotters',
+    sortOrder: 13,
+  },
+];
+
+export const SEED_AREAS = [
+  { pincode: '570001', name: 'Mysore Central / Nazarbad', etaMinutes: 90 },
+  { pincode: '570002', name: 'Vontikoppal / Valmiki Road', etaMinutes: 45 },
+  { pincode: '570004', name: 'Krishnamurthypuram / Lakshmipuram', etaMinutes: 75 },
+  { pincode: '570009', name: 'Saraswathipuram / Kuvempunagar', etaMinutes: 75 },
+  { pincode: '570017', name: 'Hebbal / Vijayanagar', etaMinutes: 90 },
+  { pincode: '570023', name: 'Kuvempunagar South', etaMinutes: 90 },
+];
+
+export const SEED_COUPONS = [
+  {
+    code: 'MMC50',
+    percentOff: 0,
+    flatPaise: 5000,
+    minOrderPaise: 100000,
+    active: true,
+  },
+];

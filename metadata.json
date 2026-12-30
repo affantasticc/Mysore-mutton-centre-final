@@ -1,0 +1,6 @@
+{
+  "name": "Mysore Mutton Center",
+  "description": "Fresh mutton and special cuts delivered in Mysore since 2001. Order online with Razorpay payment, Cash on Delivery, live order tracking, and instant WhatsApp order confirmation.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

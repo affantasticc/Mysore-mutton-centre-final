@@ -1,0 +1,91 @@
+@import "tailwindcss";
+
+@theme {
+  --color-mmc-red: #8c1c22;
+  --color-mmc-deep: #5c0e13;
+  --color-mmc-cream: #f8eed8;
+  --color-mmc-paper: #fffdf9;
+  --color-mmc-ink: #1a1210;
+  --color-mmc-mute: #6d5d55;
+  --color-mmc-line: #e8dcc4;
+  --color-mmc-green: #1d7a43;
+  --font-display: "Fraunces", Georgia, serif;
+  --font-sans: "Poppins", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-mmc-paper);
+    color: var(--color-mmc-ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 3px solid #d8861c;
+    outline-offset: 2px;
+  }
+}
+
+.goat-chart .cut {
+  fill: #f6e7c8;
+  stroke: #8c1c22;
+  stroke-width: 1.5;
+  cursor: pointer;
+  transition: fill 160ms ease, opacity 160ms ease;
+}
+
+.goat-chart .cut:hover,
+.goat-chart .cut:focus-visible {
+  fill: #8c1c22;
+  outline: none;
+}
+
+.goat-chart .outline {
+  fill: none;
+  stroke: #5c0e13;
+  stroke-width: 3;
+  pointer-events: none;
+}
+
+.goat-chart .detail {
+  fill: none;
+  stroke: #5c0e13;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.goat-chart text {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 600;
+  fill: #5c0e13;
+  pointer-events: none;
+  transition: fill 160ms ease;
+}
+
+.goat-chart .cut-label-below {
+  fill: #5c0e13;
+}
+
+.goat-cut-thumb .ph-base {
+  fill: #efe2c8;
+  stroke: #c9b595;
+  stroke-width: 2.5;
+}
+
+.goat-cut-thumb .ph-on {
+  fill: #8c1c22;
+  opacity: 0.9;
+}
