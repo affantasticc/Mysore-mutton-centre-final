@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { db } from './src/db/index.ts';
+import { db, isDatabaseConfigured } from './src/db/index.ts';
 import {
   categories,
   coupons,
@@ -544,6 +544,14 @@ async function canReadOrder(
 
 app.get('/api/health', async (_req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
+  if (!isDatabaseConfigured()) {
+    res.status(503).json({
+      ok: false,
+      db: false,
+      error: 'Database environment variables are not configured on this server.',
+    });
+    return;
+  }
   try {
     await db.execute(sql`SELECT 1`);
     res.json({ ok: true, db: true });
@@ -555,6 +563,12 @@ app.get('/api/health', async (_req: Request, res: Response) => {
 
 app.get('/api/shop', async (_req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
+  if (!isDatabaseConfigured()) {
+    res.status(503).json({
+      error: 'Database is not configured on this server. Add SQL_HOST, SQL_USER, SQL_PASSWORD, and SQL_DB_NAME in your hosting environment.',
+    });
+    return;
+  }
   try {
     await ensureSeeded();
     const [settingsMap, catRows, prodRows, areaRows, reviewRows] = await Promise.all([
@@ -1750,7 +1764,16 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Server failed to start:', err);
-  process.exit(1);
-});
+export { app };
+export default app;
+
+const isDirectRun =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isDirectRun && !process.env['VERCEL']) {
+  startServer().catch((err) => {
+    console.error('Server failed to start:', err);
+    process.exit(1);
+  });
+}
