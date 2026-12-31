@@ -7,8 +7,13 @@ import {
   User,
 } from 'lucide-react';
 import { ContactDetails } from '../components/ContactDetails.tsx';
-import { authFetch, logOut, signInWithGoogle } from '../lib/firebase.ts';
+import { auth, logOut, signInWithGoogle } from '../lib/firebase.ts';
 import {
+  fetchOrderFromFirestore,
+  saveUserProfile,
+} from '../lib/firestore-service.ts';
+import {
+  buildInbuiltShopPayload,
   formatDateTime,
   formatDeliveryDate,
   formatPaise,
@@ -37,19 +42,28 @@ export function TrackPage({ onFoundOrder }: TrackPageProps) {
     setError('');
     setLoading(true);
     try {
-      const res = await fetch('/api/track', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: code.trim(), phone: phone.trim() }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data?.error || 'Order not found.');
+      await auth.authStateReady();
+      if (!auth.currentUser) {
+        setError('Please sign in with Google on the Account page to view your saved orders.');
         return;
       }
-      onFoundOrder(data.order);
+      const found = await fetchOrderFromFirestore(
+        code.trim().toUpperCase(),
+        buildInbuiltShopPayload().settings,
+      );
+      if (!found) {
+        setError('Order not found for your account.');
+        return;
+      }
+      const cleanInput = phone.replace(/\D/g, '').slice(-10);
+      const cleanStored = found.customerPhone.replace(/\D/g, '').slice(-10);
+      if (cleanInput && cleanStored && cleanInput !== cleanStored) {
+        setError('Mobile number does not match this order.');
+        return;
+      }
+      onFoundOrder(found);
     } catch {
-      setError('Could not look up your order right now.');
+      setError('Order not found or you do not have access to this order.');
     } finally {
       setLoading(false);
     }
@@ -166,18 +180,24 @@ export function AccountPage({
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
+    if (!user) return;
     setSaving(true);
     setSavedMsg('');
     try {
-      const res = await authFetch('/api/me', {
-        method: 'POST',
-        body: JSON.stringify({ name, phone, whatsapp, address, area, pincode, landmark }),
+      const updated = await saveUserProfile(user.uid, {
+        name,
+        phone,
+        whatsapp,
+        address,
+        area,
+        pincode,
+        landmark,
+        email: user.email,
       });
-      const data = await res.json();
-      if (res.ok && data.user) {
-        onProfileUpdated(data.user);
-        setSavedMsg('Saved delivery details.');
-      }
+      onProfileUpdated(updated);
+      setSavedMsg('Saved delivery details.');
+    } catch {
+      setAuthError('Could not save profile right now. Please try again.');
     } finally {
       setSaving(false);
     }

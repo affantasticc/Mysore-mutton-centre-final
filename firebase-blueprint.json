@@ -1,0 +1,302 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private customer profile and delivery contact details (PII isolated to owner and admin).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "name": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "whatsapp": { "type": "string", "maxLength": 20 },
+        "address": { "type": "string", "maxLength": 400 },
+        "area": { "type": "string", "maxLength": 120 },
+        "pincode": { "type": "string", "maxLength": 10 },
+        "landmark": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "name", "phone", "whatsapp", "address", "area", "pincode", "landmark", "createdAt", "updatedAt"]
+    },
+    "ShopSettingsDoc": {
+      "title": "ShopSettingsDoc",
+      "description": "Dynamic shop configuration overrides edited by admin.",
+      "type": "object",
+      "properties": {
+        "shop_name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 180 },
+        "address": { "type": "string", "maxLength": 400 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "whatsapp": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 180 },
+        "fssai": { "type": "string", "maxLength": 40 },
+        "hours": { "type": "string", "maxLength": 400 },
+        "delivery_charge_paise": { "type": "integer" },
+        "delivery_radius_km": { "type": "number" },
+        "free_above_paise": { "type": "integer" },
+        "min_order_paise": { "type": "integer" },
+        "min_weight_grams": { "type": "integer" },
+        "eta_text": { "type": "string", "maxLength": 180 },
+        "upi_id": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "shop_name",
+        "tagline",
+        "address",
+        "phone",
+        "whatsapp",
+        "email",
+        "fssai",
+        "hours",
+        "delivery_charge_paise",
+        "delivery_radius_km",
+        "free_above_paise",
+        "min_order_paise",
+        "min_weight_grams",
+        "eta_text",
+        "upi_id",
+        "updatedAt"
+      ]
+    },
+    "DynamicProduct": {
+      "title": "DynamicProduct",
+      "description": "Dynamic price, offer, stock, and availability override or custom cut managed by admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "categoryId": { "type": "integer" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-z0-9\\-]+$" },
+        "description": { "type": "string", "maxLength": 400 },
+        "unit": { "type": "string", "enum": ["kg", "piece"] },
+        "pricePaise": { "type": "integer" },
+        "offerPercent": { "type": "integer" },
+        "featured": { "type": "boolean" },
+        "inStock": { "type": "boolean" },
+        "available": { "type": "boolean" },
+        "cutKey": { "type": "string", "maxLength": 40 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "sortOrder": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "categoryId",
+        "name",
+        "slug",
+        "description",
+        "unit",
+        "pricePaise",
+        "offerPercent",
+        "featured",
+        "inStock",
+        "available",
+        "cutKey",
+        "imageUrl",
+        "sortOrder",
+        "updatedAt"
+      ]
+    },
+    "DynamicArea": {
+      "title": "DynamicArea",
+      "description": "Dynamic Mysore delivery pincode override managed by admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "pincode": { "type": "string", "minLength": 6, "maxLength": 6, "pattern": "^[0-9]{6}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "chargePaise": { "type": "integer" },
+        "useDefaultCharge": { "type": "boolean" },
+        "etaMinutes": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "pincode", "name", "chargePaise", "useDefaultCharge", "etaMinutes", "active", "updatedAt"]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Dynamic discount coupon managed by admin.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "percentOff": { "type": "integer" },
+        "flatPaise": { "type": "integer" },
+        "minOrderPaise": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "percentOff", "flatPaise", "minOrderPaise", "active", "createdAt", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Customer review moderated by admin before public display.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderCode": { "type": "string", "maxLength": 40 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "approved": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "orderCode", "customerName", "rating", "comment", "approved", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Dynamic customer order stored in Firestore with strict owner/admin access.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fulfilment": { "type": "string", "enum": ["delivery", "pickup"] },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "customerWhatsapp": { "type": "string", "maxLength": 20 },
+        "customerEmail": { "type": "string", "maxLength": 180 },
+        "address": { "type": "string", "maxLength": 400 },
+        "area": { "type": "string", "maxLength": 120 },
+        "pincode": { "type": "string", "maxLength": 10 },
+        "landmark": { "type": "string", "maxLength": 180 },
+        "instructions": { "type": "string", "maxLength": 400 },
+        "deliveryDate": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "expectedEta": { "type": "string", "maxLength": 120 },
+        "paymentMethod": { "type": "string", "enum": ["online", "cod", "upi"] },
+        "paymentStatus": { "type": "string", "enum": ["pending", "paid", "failed", "cod_due", "upi_pending"] },
+        "status": {
+          "type": "string",
+          "enum": [
+            "placed",
+            "confirmed",
+            "processing",
+            "quality_check",
+            "ready",
+            "out_for_delivery",
+            "delivered",
+            "cancelled",
+            "rejected",
+            "delivery_failed"
+          ]
+        },
+        "subtotalPaise": { "type": "integer" },
+        "discountPaise": { "type": "integer" },
+        "deliveryChargePaise": { "type": "integer" },
+        "totalPaise": { "type": "integer" },
+        "couponCode": { "type": "string", "maxLength": 32 },
+        "razorpayOrderId": { "type": "string", "maxLength": 100 },
+        "razorpayPaymentId": { "type": "string", "maxLength": 100 },
+        "upiReference": { "type": "string", "maxLength": 100 },
+        "hasReview": { "type": "boolean" },
+        "whatsappCustomerStatus": { "type": "string", "maxLength": 40 },
+        "whatsappCustomerDetail": { "type": "string", "maxLength": 240 },
+        "whatsappShopStatus": { "type": "string", "maxLength": 40 },
+        "whatsappShopDetail": { "type": "string", "maxLength": 240 },
+        "items": { "type": "array", "description": "Bounded order line items (max 25 items)" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "code",
+        "userId",
+        "fulfilment",
+        "customerName",
+        "customerPhone",
+        "customerWhatsapp",
+        "customerEmail",
+        "address",
+        "area",
+        "pincode",
+        "landmark",
+        "instructions",
+        "deliveryDate",
+        "expectedEta",
+        "paymentMethod",
+        "paymentStatus",
+        "status",
+        "subtotalPaise",
+        "discountPaise",
+        "deliveryChargePaise",
+        "totalPaise",
+        "couponCode",
+        "razorpayOrderId",
+        "razorpayPaymentId",
+        "upiReference",
+        "hasReview",
+        "whatsappCustomerStatus",
+        "whatsappCustomerDetail",
+        "whatsappShopStatus",
+        "whatsappShopDetail",
+        "items",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderHistoryEntry": {
+      "title": "OrderHistoryEntry",
+      "description": "Immutable status transition audit entry under an order.",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["status", "note", "createdAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted admin role marker document (never client-writable).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+      },
+      "required": ["uid"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Server/console-managed admin role docs."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private customer profiles (owner or admin only)."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ShopSettingsDoc" },
+      "description": "Dynamic shop settings overrides (public read, admin write)."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/DynamicProduct" },
+      "description": "Dynamic product prices, offers, and stock overrides (public read, admin write)."
+    },
+    "/areas/{pincode}": {
+      "schema": { "$ref": "#/entities/DynamicArea" },
+      "description": "Dynamic delivery area overrides (public read, admin write)."
+    },
+    "/coupons/{code}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Dynamic coupons (public single-doc lookup by code, admin list/write)."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Customer reviews (approved publicly readable, verified create as pending, admin moderate)."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders (owner or admin only; strict create/update state gates)."
+    },
+    "/orders/{orderId}/history/{entryId}": {
+      "schema": { "$ref": "#/entities/OrderHistoryEntry" },
+      "description": "Immutable order status history linked to parent order."
+    }
+  }
+}

@@ -14,6 +14,11 @@ import {
 } from 'lucide-react';
 import { auth } from '../lib/firebase.ts';
 import {
+  fetchOrderFromFirestore,
+  submitReviewInFirestore,
+  submitUpiReferenceInFirestore,
+} from '../lib/firestore-service.ts';
+import {
   buildMapsPinUrl,
   formatDateTime,
   formatDeliveryDate,
@@ -91,8 +96,22 @@ export function OrderPage({
 
   const fetchOrder = useCallback(async () => {
     try {
+      await auth.authStateReady();
+      if (auth.currentUser) {
+        const fsOrder = await fetchOrderFromFirestore(code, shop.settings);
+        if (fsOrder) {
+          setOrder(fsOrder);
+          setError('');
+          return;
+        }
+      }
       const headers = await buildHeaders();
       const res = await fetch(`/api/orders/${encodeURIComponent(code)}`, { headers });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setError('Please sign in with Google to view this order.');
+        return;
+      }
       const data = await res.json();
       if (!res.ok) {
         setError(data?.error || 'Could not load order.');
@@ -101,16 +120,14 @@ export function OrderPage({
       setOrder(data.order);
       setError('');
     } catch {
-      setError('Could not load order details.');
+      setError('Could not load order details. Please sign in with the Google account that placed this order.');
     } finally {
       setLoading(false);
     }
-  }, [code, buildHeaders]);
+  }, [code, shop.settings, buildHeaders]);
 
   useEffect(() => {
     fetchOrder();
-    const timer = setInterval(fetchOrder, 15000);
-    return () => clearInterval(timer);
   }, [fetchOrder]);
 
   const handlePayWithRazorpay = useCallback(async () => {
@@ -215,30 +232,30 @@ export function OrderPage({
 
   const handleUpiSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!order) return;
-    const res = await fetch(`/api/orders/${encodeURIComponent(order.code)}/upi`, {
-      method: 'POST',
-      headers: await buildHeaders(),
-      body: JSON.stringify({ reference: upiRef }),
-    });
-    const data = await res.json();
-    if (res.ok && data.order) {
-      setOrder(data.order);
+    if (!order || !upiRef.trim()) return;
+    try {
+      await submitUpiReferenceInFirestore(order.code, upiRef.trim());
       setUpiRef('');
+      await fetchOrder();
+    } catch {
+      setPayMessage('Could not save UPI reference. Please sign in with the account that placed this order.');
     }
   };
 
   const handleReviewSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!order) return;
-    const res = await fetch(`/api/orders/${encodeURIComponent(order.code)}/review`, {
-      method: 'POST',
-      headers: await buildHeaders(),
-      body: JSON.stringify({ rating, comment: reviewComment }),
-    });
-    if (res.ok) {
+    if (!order || !reviewComment.trim()) return;
+    try {
+      await submitReviewInFirestore(
+        order.code,
+        order.customerName,
+        rating,
+        reviewComment.trim(),
+      );
       setReviewSubmitted(true);
       setReviewComment('');
+    } catch {
+      setPayMessage('Could not submit review right now. Please sign in and try again.');
     }
   };
 

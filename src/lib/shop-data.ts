@@ -1,3 +1,9 @@
+import type {
+  CartItem,
+  QuoteResponse,
+  ShopPayload,
+} from '../types/shop.ts';
+
 export const SHOP_COORDS = {
   lat: 12.3186,
   lng: 76.6238,
@@ -440,3 +446,182 @@ export const SEED_COUPONS = [
     active: true,
   },
 ];
+
+export function buildInbuiltShopPayload(): ShopPayload {
+  const catIdBySlug = new Map(SEED_CATEGORIES.map((c, idx) => [c.slug, idx + 1]));
+
+  return {
+    settings: {
+      shop_name: DEFAULT_SHOP_SETTINGS.shop_name,
+      tagline: DEFAULT_SHOP_SETTINGS.tagline,
+      address: DEFAULT_SHOP_SETTINGS.address,
+      phone: DEFAULT_SHOP_SETTINGS.phone,
+      whatsapp: DEFAULT_SHOP_SETTINGS.whatsapp,
+      email: DEFAULT_SHOP_SETTINGS.email,
+      fssai: DEFAULT_SHOP_SETTINGS.fssai,
+      hours: DEFAULT_SHOP_SETTINGS.hours,
+      delivery_charge_paise: Number(DEFAULT_SHOP_SETTINGS.delivery_charge_paise),
+      delivery_radius_km: Number(DEFAULT_SHOP_SETTINGS.delivery_radius_km),
+      free_above_paise: Number(DEFAULT_SHOP_SETTINGS.free_above_paise),
+      min_order_paise: Number(DEFAULT_SHOP_SETTINGS.min_order_paise),
+      min_weight_grams: Number(DEFAULT_SHOP_SETTINGS.min_weight_grams),
+      eta_text: DEFAULT_SHOP_SETTINGS.eta_text,
+      upi_id: DEFAULT_SHOP_SETTINGS.upi_id,
+    },
+    categories: SEED_CATEGORIES.map((cat, idx) => ({
+      id: idx + 1,
+      name: cat.name,
+      slug: cat.slug,
+      description: cat.description,
+      sortOrder: cat.sortOrder,
+    })),
+    products: SEED_PRODUCTS.map((prod, idx) => ({
+      id: idx + 1,
+      categoryId: catIdBySlug.get(prod.categorySlug) ?? 1,
+      name: prod.name,
+      slug: prod.slug,
+      description: prod.description,
+      unit: prod.unit,
+      pricePaise: prod.pricePaise,
+      priceNow: effectiveUnitPricePaise(prod.pricePaise, prod.offerPercent),
+      offerPercent: prod.offerPercent,
+      featured: prod.featured,
+      inStock: true,
+      available: true,
+      stock: null,
+      cutKey: prod.cutKey,
+      imageUrl: '',
+    })),
+    areas: SEED_AREAS.map((area, idx) => ({
+      id: idx + 1,
+      pincode: area.pincode,
+      name: area.name,
+      chargePaise: null,
+      etaMinutes: area.etaMinutes,
+      active: true,
+    })),
+    dates: getAvailableDates(6),
+    reviews: [],
+    payments: {
+      cod: true,
+      online: false,
+      razorpayConfigured: false,
+      upi: false,
+    },
+    whatsappConfigured: false,
+  };
+}
+
+export function computeLocalQuote(
+  shop: ShopPayload,
+  input: {
+    items: CartItem[];
+    fulfilment: 'delivery' | 'pickup';
+    pincode?: string;
+    couponCode?: string;
+    lat?: number | null;
+    lng?: number | null;
+  },
+): QuoteResponse {
+  const productMap = new Map(shop.products.map((p) => [p.id, p]));
+  const items: QuoteResponse['items'] = [];
+  let totalGrams = 0;
+  let subtotalPaise = 0;
+  const errors: string[] = [];
+
+  for (const item of input.items) {
+    const prod = productMap.get(item.productId);
+    if (!prod || !prod.available || !prod.inStock) continue;
+    const grams = prod.unit === 'kg' ? item.grams ?? 500 : null;
+    const qty = Math.max(1, Math.min(50, Math.floor(item.qty || 1)));
+    if (prod.unit === 'kg' && grams) {
+      totalGrams += grams * qty;
+    }
+    const lineTotalPaise = linePricePaise(prod.unit, prod.priceNow, grams, qty);
+    subtotalPaise += lineTotalPaise;
+    items.push({
+      productId: prod.id,
+      productName: prod.name,
+      unit: prod.unit,
+      grams,
+      qty,
+      unitPricePaise: prod.priceNow,
+      lineTotalPaise,
+    });
+  }
+
+  let appliedCoupon = '';
+  let couponMessage = '';
+  let discountPaise = 0;
+  const normalizedCode = (input.couponCode || '').trim().toUpperCase();
+  if (normalizedCode) {
+    const match = SEED_COUPONS.find((c) => c.active && c.code === normalizedCode);
+    if (!match) {
+      couponMessage = 'Coupon code will be verified when connected to the shop server.';
+    } else if (subtotalPaise < match.minOrderPaise) {
+      couponMessage = `Minimum order ${formatPaise(match.minOrderPaise)} required for ${match.code}.`;
+    } else {
+      appliedCoupon = match.code;
+      discountPaise = Math.min(
+        subtotalPaise,
+        match.flatPaise || Math.round((subtotalPaise * match.percentOff) / 100),
+      );
+      couponMessage = `Coupon ${match.code} applied.`;
+    }
+  }
+
+  let areaName = '';
+  let etaMinutes: number | null = null;
+  let distanceKm: number | null = null;
+  let deliveryChargePaise = 0;
+
+  if (input.fulfilment === 'delivery') {
+    deliveryChargePaise = shop.settings.delivery_charge_paise;
+    const pin = (input.pincode || '').trim();
+    if (pin) {
+      const area = shop.areas.find((a) => a.active && a.pincode === pin);
+      if (area) {
+        areaName = area.name;
+        etaMinutes = area.etaMinutes;
+        if (area.chargePaise !== null) {
+          deliveryChargePaise = area.chargePaise;
+        }
+      }
+    }
+    if (shop.settings.free_above_paise > 0 && subtotalPaise >= shop.settings.free_above_paise) {
+      deliveryChargePaise = 0;
+    }
+    if (input.lat != null && input.lng != null) {
+      distanceKm = Number(
+        haversineKm(SHOP_COORDS.lat, SHOP_COORDS.lng, input.lat, input.lng).toFixed(2),
+      );
+      if (distanceKm > shop.settings.delivery_radius_km) {
+        errors.push(
+          `Pinned location is ${distanceKm} km away (home delivery is within ${shop.settings.delivery_radius_km} km).`,
+        );
+      }
+    }
+    if (totalGrams < shop.settings.min_weight_grams) {
+      errors.push(
+        `Minimum ${formatGrams(shop.settings.min_weight_grams)} required for home delivery.`,
+      );
+    }
+  }
+
+  const totalPaise = Math.max(0, subtotalPaise - discountPaise + deliveryChargePaise);
+  return {
+    items,
+    totalGrams,
+    subtotalPaise,
+    discountPaise,
+    deliveryChargePaise,
+    totalPaise,
+    couponCode: appliedCoupon,
+    couponMessage,
+    areaName,
+    etaMinutes,
+    distanceKm,
+    errors,
+  };
+}
+

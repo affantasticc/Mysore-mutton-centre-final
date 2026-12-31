@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
-import { formatGrams, formatItemQty, formatPaise, WEIGHT_OPTIONS } from '../lib/shop-data.ts';
+import { lookupCouponFromFirestore } from '../lib/firestore-service.ts';
+import {
+  computeLocalQuote,
+  formatGrams,
+  formatItemQty,
+  formatPaise,
+  WEIGHT_OPTIONS,
+} from '../lib/shop-data.ts';
 import type { CartItem, QuoteResponse, ShopPayload } from '../types/shop.ts';
 
 interface CartPageProps {
@@ -34,22 +41,54 @@ export function CartPage({
       return;
     }
     let active = true;
+    const localQuote = computeLocalQuote(shop, {
+      items: cart,
+      fulfilment: 'delivery',
+      couponCode,
+    });
+    setQuote(localQuote);
+    const normalizedCode = couponCode.trim().toUpperCase();
+    if (!normalizedCode) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
-    fetch('/api/quote', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        items: cart,
-        fulfilment: 'delivery',
-        couponCode,
-      }),
-    })
-      .then((res) => res.json())
-      .then((data: QuoteResponse) => {
-        if (active) setQuote(data);
-      })
-      .catch(() => {
-        if (active) setQuote(null);
+    void lookupCouponFromFirestore(normalizedCode)
+      .then((dbCoupon) => {
+        if (!active) return;
+        if (!dbCoupon) return;
+        if (!dbCoupon.active) {
+          setQuote({
+            ...localQuote,
+            couponCode: '',
+            couponMessage: 'This coupon is currently inactive.',
+            discountPaise: 0,
+            totalPaise: localQuote.subtotalPaise + localQuote.deliveryChargePaise,
+          });
+          return;
+        }
+        if (localQuote.subtotalPaise < dbCoupon.minOrderPaise) {
+          setQuote({
+            ...localQuote,
+            couponCode: '',
+            couponMessage: `Minimum order ${formatPaise(dbCoupon.minOrderPaise)} required for ${dbCoupon.code}.`,
+            discountPaise: 0,
+            totalPaise: localQuote.subtotalPaise + localQuote.deliveryChargePaise,
+          });
+          return;
+        }
+        const disc = Math.min(
+          localQuote.subtotalPaise,
+          dbCoupon.flatPaise ||
+            Math.round((localQuote.subtotalPaise * dbCoupon.percentOff) / 100),
+        );
+        setQuote({
+          ...localQuote,
+          couponCode: dbCoupon.code,
+          couponMessage: `Coupon ${dbCoupon.code} applied.`,
+          discountPaise: disc,
+          totalPaise: Math.max(0, localQuote.subtotalPaise - disc + localQuote.deliveryChargePaise),
+        });
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -57,7 +96,7 @@ export function CartPage({
     return () => {
       active = false;
     };
-  }, [cart, couponCode]);
+  }, [shop, cart, couponCode]);
 
   if (cart.length === 0) {
     return (

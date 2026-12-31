@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { Loader2 } from 'lucide-react';
 import { CartDrawer } from './components/CartDrawer.tsx';
 import { Layout } from './components/Layout.tsx';
-import { auth, authFetch } from './lib/firebase.ts';
-import { DEFAULT_SHOP_SETTINGS } from './lib/shop-data.ts';
+import { auth } from './lib/firebase.ts';
+import {
+  fetchUserOrdersFromFirestore,
+  getOrSyncUserProfile,
+  loadDynamicShopData,
+} from './lib/firestore-service.ts';
+import { buildInbuiltShopPayload } from './lib/shop-data.ts';
 import { AdminPage } from './pages/AdminPage.tsx';
 import { CartPage } from './pages/CartPage.tsx';
 import { CheckoutPage } from './pages/CheckoutPage.tsx';
@@ -63,9 +67,7 @@ export default function App() {
     pathname: window.location.pathname,
     search: window.location.search,
   }));
-  const [shop, setShop] = useState<ShopPayload | null>(null);
-  const [loadError, setLoadError] = useState('');
-  const [loadingShop, setLoadingShop] = useState(true);
+  const [shop, setShop] = useState<ShopPayload>(() => buildInbuiltShopPayload());
   const [cart, setCart] = useState<CartItem[]>(readStoredCart);
   const [couponCode, setCouponCode] = useState('');
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -101,45 +103,31 @@ export default function App() {
     }
   }, [cart]);
 
-  const fetchShop = useCallback(async (attempt = 0) => {
-    setLoadingShop(true);
+  const fetchShop = useCallback(async () => {
+    const base = buildInbuiltShopPayload();
+    const merged = await loadDynamicShopData(base);
+    setShop(merged);
+
+    // Optionally check server-side Razorpay / WhatsApp flags without blocking
     try {
       const res = await fetch('/api/shop', { cache: 'no-store' });
       const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        if (attempt < 1) {
-          await new Promise((r) => setTimeout(r, 1200));
-          return fetchShop(attempt + 1);
+      if (res.ok && contentType.includes('application/json')) {
+        const data = (await res.json()) as Partial<ShopPayload>;
+        if (data.payments || typeof data.whatsappConfigured === 'boolean') {
+          setShop((prev) => ({
+            ...prev,
+            payments: {
+              ...prev.payments,
+              ...(data.payments || {}),
+              upi: prev.payments.upi || Boolean(data.payments?.upi),
+            },
+            whatsappConfigured: Boolean(data.whatsappConfigured),
+          }));
         }
-        setLoadError(
-          res.ok
-            ? 'Shop API is unreachable (the app may be running as a static site without its Node.js backend).'
-            : `Shop server returned an unexpected response (HTTP ${res.status}).`,
-        );
-        setLoadingShop(false);
-        return;
       }
-
-      const data = await res.json();
-      if (!res.ok) {
-        if (res.status >= 500 && attempt < 1) {
-          await new Promise((r) => setTimeout(r, 1200));
-          return fetchShop(attempt + 1);
-        }
-        setLoadError(data?.error || 'Could not load Mysore Mutton Center.');
-        setLoadingShop(false);
-        return;
-      }
-      setShop(data);
-      setLoadError('');
-      setLoadingShop(false);
     } catch {
-      if (attempt < 1) {
-        await new Promise((r) => setTimeout(r, 1200));
-        return fetchShop(attempt + 1);
-      }
-      setLoadError('Network error while connecting to the shop. Please try again.');
-      setLoadingShop(false);
+      // Optional backend flags unavailable; Firestore storefront stays live
     }
   }, []);
 
@@ -156,14 +144,12 @@ export default function App() {
         return;
       }
       try {
-        const res = await authFetch('/api/me');
-        if (res.ok) {
-          const data = await res.json();
-          setUser(data.user);
-          setUserOrders(data.orders || []);
-        }
-      } catch {
-        // Ignore transient profile sync errors
+        const profile = await getOrSyncUserProfile(fbUser);
+        setUser(profile);
+        const orders = await fetchUserOrdersFromFirestore(fbUser.uid);
+        setUserOrders(orders);
+      } catch (err) {
+        console.error('Auth/Firestore profile sync error:', err);
       } finally {
         setAuthLoading(false);
       }
@@ -255,6 +241,11 @@ export default function App() {
     if (order.orderToken) {
       saveOrderToken(order.code, order.orderToken);
     }
+    if (auth.currentUser) {
+      void fetchUserOrdersFromFirestore(auth.currentUser.uid)
+        .then(setUserOrders)
+        .catch(() => {});
+    }
     setCart([]);
     setCouponCode('');
     setAutoPayOrderCode(autoPayOnline ? order.code : null);
@@ -272,161 +263,120 @@ export default function App() {
   const path = locationUrl.pathname;
   const searchParams = new URLSearchParams(locationUrl.search);
 
-  const fallbackSettings = {
-    shop_name: DEFAULT_SHOP_SETTINGS.shop_name,
-    tagline: DEFAULT_SHOP_SETTINGS.tagline,
-    address: DEFAULT_SHOP_SETTINGS.address,
-    phone: DEFAULT_SHOP_SETTINGS.phone,
-    whatsapp: DEFAULT_SHOP_SETTINGS.whatsapp,
-    email: DEFAULT_SHOP_SETTINGS.email,
-    fssai: DEFAULT_SHOP_SETTINGS.fssai,
-    hours: DEFAULT_SHOP_SETTINGS.hours,
-    delivery_charge_paise: 4000,
-    delivery_radius_km: 5,
-    free_above_paise: 0,
-    min_order_paise: 0,
-    min_weight_grams: 1000,
-    eta_text: DEFAULT_SHOP_SETTINGS.eta_text,
-    upi_id: '',
-  };
-
   let content = (
-    <div className="mx-auto max-w-[600px] px-4 py-20 text-center text-mmc-mute">
-      <Loader2 className="mx-auto h-7 w-7 animate-spin text-mmc-red" />
-      <p className="mt-3 text-sm">Loading fresh cuts...</p>
-    </div>
+    <HomePage
+      shop={shop}
+      onNavigate={navigate}
+      onAdd={addToCart}
+      onBuyNow={buyNow}
+    />
   );
 
-  if (loadError && !loadingShop) {
+  const orderMatch = path.match(/^\/order\/([A-Za-z0-9-]+)$/);
+  if (orderMatch) {
+    const code = orderMatch[1].toUpperCase();
+    const tokens = readOrderTokens();
     content = (
-      <div className="mx-auto max-w-[540px] px-4 py-20 text-center">
-        <h1 className="text-2xl font-bold text-mmc-deep">Could not load shop</h1>
-        <p className="mt-2 text-sm text-mmc-mute">{loadError}</p>
-        <button
-          type="button"
-          onClick={() => fetchShop(0)}
-          className="mt-5 rounded-lg bg-mmc-red px-5 py-2.5 text-sm font-semibold text-white cursor-pointer"
-        >
-          Retry
-        </button>
-      </div>
+      <OrderPage
+        code={code}
+        orderToken={tokens[code]}
+        autoPay={autoPayOrderCode === code}
+        shop={shop}
+        onNavigate={navigate}
+        onReorder={handleReorder}
+      />
     );
-  } else if (shop) {
-    const orderMatch = path.match(/^\/order\/([A-Za-z0-9-]+)$/);
-    if (orderMatch) {
-      const code = orderMatch[1].toUpperCase();
-      const tokens = readOrderTokens();
-      content = (
-        <OrderPage
-          code={code}
-          orderToken={tokens[code]}
-          autoPay={autoPayOrderCode === code}
-          shop={shop}
-          onNavigate={navigate}
-          onReorder={handleReorder}
-        />
-      );
-    } else if (path === '/shop') {
-      content = (
-        <ShopPage
-          shop={shop}
-          initialQuery={searchParams.get('q') || ''}
-          onNavigate={navigate}
-          onAdd={addToCart}
-          onBuyNow={buyNow}
-        />
-      );
-    } else if (path === '/fresh-mutton' || path === '/special-cuts') {
-      content = (
-        <ShopPage
-          shop={shop}
-          categorySlug={path.slice(1)}
-          onNavigate={navigate}
-          onAdd={addToCart}
-          onBuyNow={buyNow}
-        />
-      );
-    } else if (path === '/offers') {
-      content = (
-        <ShopPage
-          shop={shop}
-          onlyOffers
-          onNavigate={navigate}
-          onAdd={addToCart}
-          onBuyNow={buyNow}
-        />
-      );
-    } else if (path === '/cart') {
-      content = (
-        <CartPage
-          shop={shop}
-          cart={cart}
-          couponCode={couponCode}
-          onSetCoupon={setCouponCode}
-          onUpdateQty={updateCartQty}
-          onUpdateGrams={updateCartGrams}
-          onRemoveItem={removeCartItem}
-          onNavigate={navigate}
-        />
-      );
-    } else if (path === '/checkout') {
-      content = (
-        <CheckoutPage
-          shop={shop}
-          cart={cart}
-          couponCode={couponCode}
-          user={user}
-          onOrderCreated={handleOrderCreated}
-          onNavigate={navigate}
-        />
-      );
-    } else if (path === '/track') {
-      content = <TrackPage onFoundOrder={handleFoundOrder} />;
-    } else if (path === '/account' || path === '/login') {
-      content = (
-        <AccountPage
-          user={user}
-          orders={userOrders}
-          authLoading={authLoading}
-          onProfileUpdated={setUser}
-          onOpenOrder={(code, token) => {
-            saveOrderToken(code, token);
-            navigate(`/order/${code}`);
-          }}
-          onReorder={handleReorder}
-          onNavigate={navigate}
-        />
-      );
-    } else if (path === '/admin') {
-      content = <AdminPage user={user} onCatalogUpdated={fetchShop} />;
-    } else if (
-      path === '/about' ||
-      path === '/contact' ||
-      path === '/privacy' ||
-      path === '/terms' ||
-      path === '/refunds'
-    ) {
-      content = (
-        <InfoPage
-          page={path.slice(1) as 'about' | 'contact' | 'privacy' | 'terms' | 'refunds'}
-          shop={shop}
-        />
-      );
-    } else {
-      content = (
-        <HomePage
-          shop={shop}
-          onNavigate={navigate}
-          onAdd={addToCart}
-          onBuyNow={buyNow}
-        />
-      );
-    }
+  } else if (path === '/shop') {
+    content = (
+      <ShopPage
+        shop={shop}
+        initialQuery={searchParams.get('q') || ''}
+        onNavigate={navigate}
+        onAdd={addToCart}
+        onBuyNow={buyNow}
+      />
+    );
+  } else if (path === '/fresh-mutton' || path === '/special-cuts') {
+    content = (
+      <ShopPage
+        shop={shop}
+        categorySlug={path.slice(1)}
+        onNavigate={navigate}
+        onAdd={addToCart}
+        onBuyNow={buyNow}
+      />
+    );
+  } else if (path === '/offers') {
+    content = (
+      <ShopPage
+        shop={shop}
+        onlyOffers
+        onNavigate={navigate}
+        onAdd={addToCart}
+        onBuyNow={buyNow}
+      />
+    );
+  } else if (path === '/cart') {
+    content = (
+      <CartPage
+        shop={shop}
+        cart={cart}
+        couponCode={couponCode}
+        onSetCoupon={setCouponCode}
+        onUpdateQty={updateCartQty}
+        onUpdateGrams={updateCartGrams}
+        onRemoveItem={removeCartItem}
+        onNavigate={navigate}
+      />
+    );
+  } else if (path === '/checkout') {
+    content = (
+      <CheckoutPage
+        shop={shop}
+        cart={cart}
+        couponCode={couponCode}
+        user={user}
+        onOrderCreated={handleOrderCreated}
+        onNavigate={navigate}
+      />
+    );
+  } else if (path === '/track') {
+    content = <TrackPage onFoundOrder={handleFoundOrder} />;
+  } else if (path === '/account' || path === '/login') {
+    content = (
+      <AccountPage
+        user={user}
+        orders={userOrders}
+        authLoading={authLoading}
+        onProfileUpdated={setUser}
+        onOpenOrder={(code, token) => {
+          saveOrderToken(code, token);
+          navigate(`/order/${code}`);
+        }}
+        onReorder={handleReorder}
+        onNavigate={navigate}
+      />
+    );
+  } else if (path === '/admin') {
+    content = <AdminPage user={user} shop={shop} onCatalogUpdated={fetchShop} />;
+  } else if (
+    path === '/about' ||
+    path === '/contact' ||
+    path === '/privacy' ||
+    path === '/terms' ||
+    path === '/refunds'
+  ) {
+    content = (
+      <InfoPage
+        page={path.slice(1) as 'about' | 'contact' | 'privacy' | 'terms' | 'refunds'}
+        shop={shop}
+      />
+    );
   }
 
   return (
     <Layout
-      settings={shop?.settings || fallbackSettings}
+      settings={shop.settings}
       cartCount={cartCount}
       currentPath={path}
       user={user}
@@ -434,19 +384,17 @@ export default function App() {
       onOpenCart={() => setCartOpen(true)}
     >
       {content}
-      {shop && (
-        <CartDrawer
-          open={cartOpen}
-          onClose={() => setCartOpen(false)}
-          cart={cart}
-          products={shop.products}
-          settings={shop.settings}
-          onUpdateQty={updateCartQtyDelta}
-          onUpdateGrams={updateCartGrams}
-          onRemove={removeCartItem}
-          onNavigate={navigate}
-        />
-      )}
+      <CartDrawer
+        open={cartOpen}
+        onClose={() => setCartOpen(false)}
+        cart={cart}
+        products={shop.products}
+        settings={shop.settings}
+        onUpdateQty={updateCartQtyDelta}
+        onUpdateGrams={updateCartGrams}
+        onRemove={removeCartItem}
+        onNavigate={navigate}
+      />
       {toast && (
         <div
           role="status"

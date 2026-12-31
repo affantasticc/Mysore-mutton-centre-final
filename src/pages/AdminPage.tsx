@@ -12,7 +12,16 @@ import {
   ShieldAlert,
   Trash2,
 } from 'lucide-react';
-import { authFetch } from '../lib/firebase.ts';
+import {
+  adminDeleteCouponInFirestore,
+  adminLoadOverviewFromFirestore,
+  adminModerateReviewInFirestore,
+  adminSaveAreaInFirestore,
+  adminSaveCouponInFirestore,
+  adminSaveProductInFirestore,
+  adminSaveSettingsInFirestore,
+  adminUpdateOrderStatusInFirestore,
+} from '../lib/firestore-service.ts';
 import {
   buildMapsPinUrl,
   formatDateTime,
@@ -29,7 +38,9 @@ import type {
   OrderRecord,
   ServiceArea,
   ShopCategory,
+  ShopPayload,
   ShopProduct,
+  ShopSettings,
   UserProfile,
 } from '../types/shop.ts';
 
@@ -51,9 +62,11 @@ type AdminTab = 'orders' | 'delivery' | 'products' | 'areas' | 'coupons' | 'revi
 
 export function AdminPage({
   user,
+  shop,
   onCatalogUpdated,
 }: {
   user: UserProfile | null;
+  shop: ShopPayload;
   onCatalogUpdated: () => void;
 }) {
   const [data, setData] = useState<AdminOverview | null>(null);
@@ -91,23 +104,47 @@ export function AdminPage({
     setLoading(true);
     setError('');
     try {
-      const res = await authFetch('/api/admin/overview');
-      const json = (await res.json()) as AdminOverview & { error?: string };
-      if (!res.ok) {
-        setError(json?.error || 'Could not load admin dashboard.');
-        return;
-      }
-      setData(json);
-      setSettingsForm(json.settings || {});
-      if (json.categories?.length && !newProdCat) {
-        setNewProdCat(json.categories[0].id);
+      const overview = await adminLoadOverviewFromFirestore(shop);
+      const settingsMap: Record<string, string> = {
+        shop_name: overview.settings.shop_name,
+        tagline: overview.settings.tagline,
+        address: overview.settings.address,
+        phone: overview.settings.phone,
+        whatsapp: overview.settings.whatsapp,
+        email: overview.settings.email,
+        fssai: overview.settings.fssai,
+        hours: overview.settings.hours,
+        delivery_charge_paise: String(overview.settings.delivery_charge_paise),
+        delivery_radius_km: String(overview.settings.delivery_radius_km),
+        free_above_paise: String(overview.settings.free_above_paise),
+        min_order_paise: String(overview.settings.min_order_paise),
+        min_weight_grams: String(overview.settings.min_weight_grams),
+        eta_text: overview.settings.eta_text,
+        upi_id: overview.settings.upi_id,
+      };
+      setData({
+        orders: overview.orders,
+        products: overview.products,
+        categories: shop.categories,
+        reviews: overview.reviews,
+        areas: overview.areas,
+        coupons: overview.coupons,
+        settings: settingsMap,
+        integrations: {
+          razorpayConfigured: shop.payments.razorpayConfigured,
+          whatsappConfigured: shop.whatsappConfigured,
+        },
+      });
+      setSettingsForm(settingsMap);
+      if (shop.categories.length && !newProdCat) {
+        setNewProdCat(shop.categories[0].id);
       }
     } catch {
-      setError('Admin sign-in is required.');
+      setError('Could not load admin dashboard from Firebase. Confirm you are signed in with a verified admin Google account.');
     } finally {
       setLoading(false);
     }
-  }, [newProdCat]);
+  }, [shop, newProdCat]);
 
   useEffect(() => {
     if (user?.isAdmin) {
@@ -137,14 +174,15 @@ export function AdminPage({
   const updateOrderStatus = async (code: string, status: string, markPaid = false) => {
     setBusyId(code);
     try {
-      const res = await authFetch(`/api/admin/orders/${encodeURIComponent(code)}/status`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status, notifyWhatsApp: true, markPaid }),
+      await adminUpdateOrderStatusInFirestore(code, {
+        status,
+        paymentStatus: markPaid ? 'paid' : undefined,
+        note: markPaid ? 'Marked paid & updated by shop admin' : `Updated to ${status} by shop admin`,
       });
-      if (res.ok) {
-        await loadOverview();
-        flashNotice(`Updated ${code}`);
-      }
+      await loadOverview();
+      flashNotice(`Updated ${code}`);
+    } catch {
+      setError(`Could not update order ${code}.`);
     } finally {
       setBusyId(null);
     }
@@ -168,17 +206,31 @@ export function AdminPage({
       available: boolean;
     }>,
   ) => {
+    const existing = data?.products.find((p) => p.id === id);
+    if (!existing) return;
     setBusyId(`prod-${id}`);
     try {
-      const res = await authFetch(`/api/admin/products/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify(patch),
+      await adminSaveProductInFirestore({
+        id: existing.id,
+        categoryId: existing.categoryId,
+        name: patch.name ?? existing.name,
+        slug: existing.slug,
+        description: existing.description,
+        unit: existing.unit === 'piece' ? 'piece' : 'kg',
+        pricePaise: patch.pricePaise ?? existing.pricePaise,
+        offerPercent: patch.offerPercent ?? existing.offerPercent,
+        featured: patch.featured ?? existing.featured,
+        inStock: patch.inStock ?? existing.inStock,
+        available: patch.available ?? existing.available,
+        cutKey: existing.cutKey,
+        imageUrl: existing.imageUrl,
+        sortOrder: existing.id,
       });
-      if (res.ok) {
-        await loadOverview();
-        onCatalogUpdated();
-        flashNotice('Product updated');
-      }
+      await loadOverview();
+      onCatalogUpdated();
+      flashNotice('Product updated');
+    } catch {
+      setError('Could not update product.');
     } finally {
       setBusyId(null);
     }
@@ -189,28 +241,29 @@ export function AdminPage({
     if (!newProdName.trim() || !newProdCat) return;
     setBusyId('new-prod');
     try {
-      const res = await authFetch('/api/admin/products', {
-        method: 'POST',
-        body: JSON.stringify({
-          categoryId: newProdCat,
-          name: newProdName.trim(),
-          description: newProdDesc.trim(),
-          unit: newProdUnit,
-          pricePaise: Math.round(Number(newProdPrice) * 100),
-          cutKey: newProdCutKey,
-          inStock: true,
-        }),
+      const nextId = Math.max(13, ...(data?.products.map((p) => p.id) || [13])) + 1;
+      await adminSaveProductInFirestore({
+        id: nextId,
+        categoryId: newProdCat,
+        name: newProdName.trim(),
+        slug: newProdName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `cut-${nextId}`,
+        description: newProdDesc.trim(),
+        unit: newProdUnit,
+        pricePaise: Math.round(Number(newProdPrice) * 100),
+        offerPercent: 0,
+        featured: false,
+        inStock: true,
+        available: true,
+        cutKey: newProdCutKey || 'chops',
+        sortOrder: nextId,
       });
-      const json = await res.json();
-      if (!res.ok) {
-        setError(json?.error || 'Could not add product.');
-        return;
-      }
       setNewProdName('');
       setNewProdDesc('');
       await loadOverview();
       onCatalogUpdated();
       flashNotice('New cut added');
+    } catch {
+      setError('Could not add product.');
     } finally {
       setBusyId(null);
     }
@@ -220,27 +273,23 @@ export function AdminPage({
     e.preventDefault();
     setBusyId('new-area');
     try {
-      const res = await authFetch('/api/admin/areas', {
-        method: 'POST',
-        body: JSON.stringify({
-          pincode: newPin.trim(),
-          name: newAreaName.trim(),
-          etaMinutes: Number(newAreaEta) || 60,
-          chargePaise: newAreaCharge.trim() ? Math.round(Number(newAreaCharge) * 100) : null,
-          active: true,
-        }),
+      const nextId = Math.max(6, ...(data?.areas.map((a) => a.id) || [6])) + 1;
+      await adminSaveAreaInFirestore({
+        id: nextId,
+        pincode: newPin.trim(),
+        name: newAreaName.trim(),
+        etaMinutes: Number(newAreaEta) || 60,
+        chargePaise: newAreaCharge.trim() ? Math.round(Number(newAreaCharge) * 100) : null,
+        active: true,
       });
-      const json = await res.json();
-      if (!res.ok) {
-        setError(json?.error || 'Could not save area.');
-        return;
-      }
       setNewPin('');
       setNewAreaName('');
       setNewAreaCharge('');
       await loadOverview();
       onCatalogUpdated();
       flashNotice('Service area saved');
+    } catch {
+      setError('Could not save area.');
     } finally {
       setBusyId(null);
     }
@@ -249,14 +298,16 @@ export function AdminPage({
   const toggleArea = async (area: ServiceArea) => {
     setBusyId(`area-${area.id}`);
     try {
-      const res = await authFetch(`/api/admin/areas/${area.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ active: !area.active }),
+      await adminSaveAreaInFirestore({
+        id: area.id,
+        pincode: area.pincode,
+        name: area.name,
+        chargePaise: area.chargePaise,
+        etaMinutes: area.etaMinutes,
+        active: !area.active,
       });
-      if (res.ok) {
-        await loadOverview();
-        onCatalogUpdated();
-      }
+      await loadOverview();
+      onCatalogUpdated();
     } finally {
       setBusyId(null);
     }
@@ -266,56 +317,55 @@ export function AdminPage({
     e.preventDefault();
     setBusyId('new-coupon');
     try {
-      const res = await authFetch('/api/admin/coupons', {
-        method: 'POST',
-        body: JSON.stringify({
-          code: newCouponCode.trim().toUpperCase(),
-          percentOff: Number(newCouponPct) || 0,
-          flatPaise: Math.round((Number(newCouponFlat) || 0) * 100),
-          minOrderPaise: Math.round((Number(newCouponMin) || 0) * 100),
-          active: true,
-        }),
+      await adminSaveCouponInFirestore({
+        code: newCouponCode.trim().toUpperCase(),
+        percentOff: Number(newCouponPct) || 0,
+        flatPaise: Math.round((Number(newCouponFlat) || 0) * 100),
+        minOrderPaise: Math.round((Number(newCouponMin) || 0) * 100),
+        active: true,
       });
-      const json = await res.json();
-      if (!res.ok) {
-        setError(json?.error || 'Could not save coupon.');
-        return;
-      }
       setNewCouponCode('');
       await loadOverview();
       flashNotice('Coupon saved');
+    } catch {
+      setError('Could not save coupon.');
     } finally {
       setBusyId(null);
     }
   };
 
   const toggleCoupon = async (coupon: AdminCoupon) => {
-    const res = await authFetch(`/api/admin/coupons/${coupon.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ active: !coupon.active }),
-    });
-    if (res.ok) await loadOverview();
-  };
-
-  const deleteCoupon = async (id: number) => {
-    const res = await authFetch(`/api/admin/coupons/${id}`, { method: 'DELETE' });
-    if (res.ok) {
+    try {
+      await adminSaveCouponInFirestore({
+        code: coupon.code,
+        percentOff: coupon.percentOff,
+        flatPaise: coupon.flatPaise,
+        minOrderPaise: coupon.minOrderPaise,
+        active: !coupon.active,
+      });
       await loadOverview();
-      flashNotice('Coupon deleted');
+    } catch {
+      setError('Could not update coupon.');
     }
   };
 
-  const toggleReview = async (id: number, approved: boolean) => {
-    setBusyId(`rev-${id}`);
+  const deleteCoupon = async (code: string) => {
     try {
-      const res = await authFetch(`/api/admin/reviews/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ approved }),
-      });
-      if (res.ok) {
-        await loadOverview();
-        onCatalogUpdated();
-      }
+      await adminDeleteCouponInFirestore(code);
+      await loadOverview();
+      flashNotice('Coupon deleted');
+    } catch {
+      setError('Could not delete coupon.');
+    }
+  };
+
+  const toggleReview = async (firestoreId: string | undefined, approved: boolean) => {
+    if (!firestoreId) return;
+    setBusyId(`rev-${firestoreId}`);
+    try {
+      await adminModerateReviewInFirestore(firestoreId, approved);
+      await loadOverview();
+      onCatalogUpdated();
     } finally {
       setBusyId(null);
     }
@@ -326,18 +376,29 @@ export function AdminPage({
     setBusyId('settings');
     setError('');
     try {
-      const res = await authFetch('/api/admin/settings', {
-        method: 'PUT',
-        body: JSON.stringify(settingsForm),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setError(json?.error || 'Could not save shop settings.');
-        return;
-      }
+      const updated: ShopSettings = {
+        shop_name: settingsForm['shop_name'] || shop.settings.shop_name,
+        tagline: settingsForm['tagline'] || shop.settings.tagline,
+        address: settingsForm['address'] || shop.settings.address,
+        phone: settingsForm['phone'] || shop.settings.phone,
+        whatsapp: settingsForm['whatsapp'] || shop.settings.whatsapp,
+        email: settingsForm['email'] || shop.settings.email,
+        fssai: settingsForm['fssai'] || shop.settings.fssai,
+        hours: settingsForm['hours'] || shop.settings.hours,
+        delivery_charge_paise: Number(settingsForm['delivery_charge_paise'] ?? shop.settings.delivery_charge_paise),
+        delivery_radius_km: Number(settingsForm['delivery_radius_km'] ?? shop.settings.delivery_radius_km),
+        free_above_paise: Number(settingsForm['free_above_paise'] ?? shop.settings.free_above_paise),
+        min_order_paise: Number(settingsForm['min_order_paise'] ?? shop.settings.min_order_paise),
+        min_weight_grams: Number(settingsForm['min_weight_grams'] ?? shop.settings.min_weight_grams),
+        eta_text: settingsForm['eta_text'] || shop.settings.eta_text,
+        upi_id: settingsForm['upi_id'] ?? shop.settings.upi_id,
+      };
+      await adminSaveSettingsInFirestore(updated);
       await loadOverview();
       onCatalogUpdated();
       flashNotice('Shop settings & FSSAI details saved');
+    } catch {
+      setError('Could not save shop settings.');
     } finally {
       setBusyId(null);
     }
@@ -1007,7 +1068,7 @@ export function AdminPage({
                     </button>
                     <button
                       type="button"
-                      onClick={() => deleteCoupon(c.id)}
+                      onClick={() => deleteCoupon(c.code)}
                       className="rounded-md border border-mmc-line p-1.5 text-mmc-mute hover:text-mmc-red cursor-pointer"
                       aria-label={`Delete ${c.code}`}
                     >
@@ -1028,7 +1089,7 @@ export function AdminPage({
             ) : (
               data.reviews.map((rev) => (
                 <div
-                  key={rev.id}
+                  key={rev.firestoreId || rev.id}
                   className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-mmc-line bg-white p-4"
                 >
                   <div>
@@ -1038,7 +1099,7 @@ export function AdminPage({
                   </div>
                   <button
                     type="button"
-                    onClick={() => toggleReview(rev.id, !rev.approved)}
+                    onClick={() => toggleReview(rev.firestoreId, !rev.approved)}
                     className={`rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
                       rev.approved
                         ? 'border-mmc-line text-mmc-mute'

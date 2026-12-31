@@ -9,9 +9,14 @@ import {
   Truck,
   X,
 } from 'lucide-react';
-import { auth } from '../lib/firebase.ts';
+import { auth, signInWithGoogle } from '../lib/firebase.ts';
+import {
+  createOrderInFirestore,
+  lookupCouponFromFirestore,
+} from '../lib/firestore-service.ts';
 import {
   buildMapsPinUrl,
+  computeLocalQuote,
   formatDeliveryDate,
   formatItemQty,
   formatPaise,
@@ -80,29 +85,39 @@ export function CheckoutPage({
   useEffect(() => {
     if (cart.length === 0) return;
     let active = true;
-    fetch('/api/quote', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        items: cart,
-        fulfilment,
-        pincode: fulfilment === 'delivery' ? pincode : '',
-        couponCode,
-        lat: coords?.lat ?? null,
-        lng: coords?.lng ?? null,
-      }),
-    })
-      .then((res) => res.json())
-      .then((data: QuoteResponse) => {
-        if (active) setQuote(data);
-      })
-      .catch(() => {
-        if (active) setQuote(null);
+    const localQuote = computeLocalQuote(shop, {
+      items: cart,
+      fulfilment,
+      pincode: fulfilment === 'delivery' ? pincode : '',
+      couponCode,
+      lat: coords?.lat ?? null,
+      lng: coords?.lng ?? null,
+    });
+    setQuote(localQuote);
+    const normalizedCode = couponCode.trim().toUpperCase();
+    if (normalizedCode) {
+      void lookupCouponFromFirestore(normalizedCode).then((dbCoupon) => {
+        if (!active || !dbCoupon || !dbCoupon.active) return;
+        if (localQuote.subtotalPaise >= dbCoupon.minOrderPaise) {
+          const disc = Math.min(
+            localQuote.subtotalPaise,
+            dbCoupon.flatPaise ||
+              Math.round((localQuote.subtotalPaise * dbCoupon.percentOff) / 100),
+          );
+          setQuote({
+            ...localQuote,
+            couponCode: dbCoupon.code,
+            couponMessage: `Coupon ${dbCoupon.code} applied.`,
+            discountPaise: disc,
+            totalPaise: Math.max(0, localQuote.subtotalPaise - disc + localQuote.deliveryChargePaise),
+          });
+        }
       });
+    }
     return () => {
       active = false;
     };
-  }, [cart, fulfilment, pincode, couponCode, coords]);
+  }, [shop, cart, fulfilment, pincode, couponCode, coords]);
 
   if (cart.length === 0) {
     return (
@@ -142,46 +157,44 @@ export function CheckoutPage({
     setError('');
     setSubmitting(true);
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       await auth.authStateReady();
-      if (auth.currentUser) {
-        const token = await auth.currentUser.getIdToken();
-        headers['Authorization'] = `Bearer ${token}`;
+      if (!auth.currentUser) {
+        try {
+          await signInWithGoogle();
+        } catch {
+          setError('Please sign in with Google to save and track your order securely.');
+          return;
+        }
       }
 
-      const res = await fetch('/api/orders', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          items: cart,
-          fulfilment,
-          customerName,
-          customerPhone,
-          customerWhatsapp: customerWhatsapp.trim() || customerPhone,
-          customerEmail,
-          address: fulfilment === 'delivery' ? address : '',
-          area: fulfilment === 'delivery' ? (area || quote?.areaName || '') : '',
-          pincode: fulfilment === 'delivery' ? pincode : '',
-          landmark,
-          instructions,
-          deliveryDate,
-          paymentMethod,
-          couponCode,
-          lat: coords?.lat ?? null,
-          lng: coords?.lng ?? null,
-          idempotencyKey,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data?.error || 'Could not place order. Please review your details.');
+      if (!auth.currentUser) {
+        setError('Please sign in with Google to place your order.');
         return;
       }
 
-      onOrderCreated(data.order, paymentMethod === 'online');
-    } catch {
-      setError('Network error while placing order. Please try again.');
+      const order = await createOrderInFirestore(shop, {
+        items: cart,
+        fulfilment,
+        customerName,
+        customerPhone,
+        customerWhatsapp: customerWhatsapp.trim() || customerPhone,
+        customerEmail: customerEmail || auth.currentUser.email || '',
+        address: fulfilment === 'delivery' ? address : '',
+        area: fulfilment === 'delivery' ? area || quote?.areaName || '' : '',
+        pincode: fulfilment === 'delivery' ? pincode : '',
+        landmark,
+        instructions,
+        deliveryDate,
+        paymentMethod,
+        couponCode,
+        lat: coords?.lat ?? null,
+        lng: coords?.lng ?? null,
+      });
+
+      onOrderCreated(order, paymentMethod === 'online');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not place order. Please try again.';
+      setError(msg.startsWith('{') ? 'Could not save order to database. Please sign in with Google and try again.' : msg);
     } finally {
       setSubmitting(false);
     }

@@ -36,6 +36,7 @@ export interface ServiceArea {
 export interface CustomerReview {
   id: number;
   orderId: number | null;
+  firestoreId?: string;
   customerName: string;
   rating: number;
   comment: string;
