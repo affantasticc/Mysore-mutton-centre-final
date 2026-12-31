@@ -21,18 +21,19 @@ let seeded = false;
 async function runSeed(): Promise<void> {
   try {
     // 1. Seed shop settings idempotently
-    for (const [key, value] of Object.entries(DEFAULT_SHOP_SETTINGS)) {
+    const settingsRows = Object.entries(DEFAULT_SHOP_SETTINGS).map(([key, value]) => ({ key, value }));
+    if (settingsRows.length > 0) {
       await db
         .insert(shopSettings)
-        .values({ key, value })
+        .values(settingsRows)
         .onConflictDoNothing({ target: shopSettings.key });
     }
 
     // 2. Seed categories idempotently
-    for (const cat of SEED_CATEGORIES) {
+    if (SEED_CATEGORIES.length > 0) {
       await db
         .insert(categories)
-        .values(cat)
+        .values(SEED_CATEGORIES)
         .onConflictDoNothing({ target: categories.slug });
     }
 
@@ -42,12 +43,11 @@ async function runSeed(): Promise<void> {
     // 3. Seed products only if products table is empty (preserve admin edits)
     const countRes = await db.select({ count: sql<number>`count(*)::int` }).from(products);
     if ((countRes[0]?.count ?? 0) === 0) {
-      for (const prod of SEED_PRODUCTS) {
+      const productRows = SEED_PRODUCTS.flatMap((prod) => {
         const categoryId = catBySlug.get(prod.categorySlug);
-        if (!categoryId) continue;
-        await db
-          .insert(products)
-          .values({
+        if (!categoryId) return [];
+        return [
+          {
             categoryId,
             name: prod.name,
             slug: prod.slug,
@@ -62,30 +62,38 @@ async function runSeed(): Promise<void> {
             cutKey: prod.cutKey,
             imageUrl: '',
             sortOrder: prod.sortOrder,
-          })
+          },
+        ];
+      });
+      if (productRows.length > 0) {
+        await db
+          .insert(products)
+          .values(productRows)
           .onConflictDoNothing({ target: products.slug });
       }
     }
 
     // 4. Seed service areas idempotently
-    for (const area of SEED_AREAS) {
+    if (SEED_AREAS.length > 0) {
       await db
         .insert(serviceAreas)
-        .values({
-          pincode: area.pincode,
-          name: area.name,
-          chargePaise: null,
-          etaMinutes: area.etaMinutes,
-          active: true,
-        })
+        .values(
+          SEED_AREAS.map((area) => ({
+            pincode: area.pincode,
+            name: area.name,
+            chargePaise: null,
+            etaMinutes: area.etaMinutes,
+            active: true,
+          })),
+        )
         .onConflictDoNothing({ target: serviceAreas.pincode });
     }
 
     // 5. Seed starter coupon idempotently
-    for (const c of SEED_COUPONS) {
+    if (SEED_COUPONS.length > 0) {
       await db
         .insert(coupons)
-        .values(c)
+        .values(SEED_COUPONS)
         .onConflictDoNothing({ target: coupons.code });
     }
 

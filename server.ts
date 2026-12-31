@@ -2,8 +2,9 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import express, { type Request, type Response } from 'express';
-import { desc, eq, inArray } from 'drizzle-orm';
+import { fileURLToPath } from 'node:url';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from './src/db/index.ts';
 import {
@@ -541,7 +542,19 @@ async function canReadOrder(
 // PUBLIC SHOP API
 // =========================================================================
 
+app.get('/api/health', async (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    await db.execute(sql`SELECT 1`);
+    res.json({ ok: true, db: true });
+  } catch (error) {
+    console.error('Health check database error:', error);
+    res.status(503).json({ ok: false, db: false, error: 'Database unavailable.' });
+  }
+});
+
 app.get('/api/shop', async (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     await ensureSeeded();
     const [settingsMap, catRows, prodRows, areaRows, reviewRows] = await Promise.all([
@@ -1697,6 +1710,18 @@ app.all('/api/*', (_req: Request, res: Response) => {
   res.status(404).json({ error: 'API endpoint not found.' });
 });
 
+// Ensure unexpected API errors always return JSON instead of HTML
+app.use('/api', (err: unknown, _req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+  console.error('Unhandled API error:', err);
+  res.status(500).json({ error: 'Unexpected server error.' });
+});
+
+const __serverDir = path.dirname(fileURLToPath(import.meta.url));
+
 async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
@@ -1706,10 +1731,12 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    const distDir = path.resolve(__serverDir, 'dist');
+    const fallbackDistDir = path.resolve(process.cwd(), 'dist');
+    const activeDistDir = fs.existsSync(path.join(distDir, 'index.html')) ? distDir : fallbackDistDir;
+    app.use(express.static(activeDistDir));
     app.get('*', (_req, res) => {
-      const indexFile = path.join(distDir, 'index.html');
+      const indexFile = path.join(activeDistDir, 'index.html');
       if (fs.existsSync(indexFile)) {
         res.sendFile(indexFile);
       } else {

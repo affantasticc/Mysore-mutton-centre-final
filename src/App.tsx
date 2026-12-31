@@ -65,6 +65,7 @@ export default function App() {
   }));
   const [shop, setShop] = useState<ShopPayload | null>(null);
   const [loadError, setLoadError] = useState('');
+  const [loadingShop, setLoadingShop] = useState(true);
   const [cart, setCart] = useState<CartItem[]>(readStoredCart);
   const [couponCode, setCouponCode] = useState('');
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -100,18 +101,45 @@ export default function App() {
     }
   }, [cart]);
 
-  const fetchShop = useCallback(async () => {
+  const fetchShop = useCallback(async (attempt = 0) => {
+    setLoadingShop(true);
     try {
-      const res = await fetch('/api/shop');
+      const res = await fetch('/api/shop', { cache: 'no-store' });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        if (attempt < 1) {
+          await new Promise((r) => setTimeout(r, 1200));
+          return fetchShop(attempt + 1);
+        }
+        setLoadError(
+          res.ok
+            ? 'Shop API is unreachable (the app may be running as a static site without its Node.js backend).'
+            : `Shop server returned an unexpected response (HTTP ${res.status}).`,
+        );
+        setLoadingShop(false);
+        return;
+      }
+
       const data = await res.json();
       if (!res.ok) {
+        if (res.status >= 500 && attempt < 1) {
+          await new Promise((r) => setTimeout(r, 1200));
+          return fetchShop(attempt + 1);
+        }
         setLoadError(data?.error || 'Could not load Mysore Mutton Center.');
+        setLoadingShop(false);
         return;
       }
       setShop(data);
       setLoadError('');
+      setLoadingShop(false);
     } catch {
-      setLoadError('Network error while connecting to the shop.');
+      if (attempt < 1) {
+        await new Promise((r) => setTimeout(r, 1200));
+        return fetchShop(attempt + 1);
+      }
+      setLoadError('Network error while connecting to the shop. Please try again.');
+      setLoadingShop(false);
     }
   }, []);
 
@@ -269,14 +297,14 @@ export default function App() {
     </div>
   );
 
-  if (loadError) {
+  if (loadError && !loadingShop) {
     content = (
       <div className="mx-auto max-w-[540px] px-4 py-20 text-center">
         <h1 className="text-2xl font-bold text-mmc-deep">Could not load shop</h1>
         <p className="mt-2 text-sm text-mmc-mute">{loadError}</p>
         <button
           type="button"
-          onClick={fetchShop}
+          onClick={() => fetchShop(0)}
           className="mt-5 rounded-lg bg-mmc-red px-5 py-2.5 text-sm font-semibold text-white cursor-pointer"
         >
           Retry
